@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import katex from "katex";
 
 const owner = "notebooks-c2-fixture";
 const repository = "read-c2-fixture";
@@ -59,6 +60,29 @@ async function openLocalReader(page: Page): Promise<string[]> {
   await expect(page.locator("article.next-reader-content").getByText(fixtureMarker, { exact: true })).toBeVisible();
   return unexpectedRequests;
 }
+
+test("keeps KaTeX radical SVGs at their inherited height in reader content", async ({ page }) => {
+  await openLocalReader(page);
+  const radicalHtml = katex.renderToString(String.raw`\sqrt{-1}`);
+  const geometry = await page.locator("article.next-reader-content .markdown-content").evaluate((article, html) => {
+    const fixture = document.createElement("p");
+    fixture.innerHTML = html;
+    article.append(fixture);
+
+    const radical = fixture.querySelector<HTMLElement>(".sqrt");
+    const svg = radical?.querySelector<SVGElement>("svg");
+    const svgContainer = svg?.parentElement;
+    if (!radical || !svg || !svgContainer) throw new Error("KaTeX radical SVG fixture is missing");
+
+    return {
+      svgHeight: svg.getBoundingClientRect().height,
+      containerHeight: svgContainer.getBoundingClientRect().height,
+    };
+  }, radicalHtml);
+
+  expect(geometry.svgHeight).toBeGreaterThan(10);
+  expect(geometry.svgHeight).toBeCloseTo(geometry.containerHeight, 0);
+});
 
 test("keeps the local note readable when IndexedDB is unavailable and contains narrow content at 320/390/768px", async ({ page }) => {
   await page.addInitScript(() => {

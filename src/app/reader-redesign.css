@@ -471,6 +471,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .next-reader-content .markdown-content img,
 .next-reader-content .markdown-content video,
 .next-reader-content .markdown-content svg { max-width: 100%; height: auto; }
+.next-reader-content .markdown-content .katex svg { height: inherit; }
 .next-reader-content .markdown-content pre {
   max-width: 100%;
   overflow: auto;
