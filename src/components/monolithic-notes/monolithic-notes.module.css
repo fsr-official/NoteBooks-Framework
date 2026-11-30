@@ -1,0 +1,243 @@
+.root {
+  --reader-bg: var(--page);
+  --reader-surface: var(--surface);
+  --reader-text: var(--text);
+  --reader-muted: var(--muted);
+  --reader-line: var(--border);
+  --reader-accent: var(--accent);
+  --reader-serif: var(--reader-serif-font), Georgia, serif;
+  --reader-sans: var(--font-manrope), var(--font-dm-sans), sans-serif;
+  min-height: 100dvh;
+  color: var(--reader-text);
+  background: var(--reader-bg);
+}
+
+.condensed {
+  position: relative;
+  z-index: 4;
+  width: min(100% - 32px, 1320px);
+  margin: 0 auto;
+  padding-top: 12px;
+  color: var(--reader-text);
+  font-family: var(--reader-sans);
+}
+
+.condensed > summary {
+  width: fit-content;
+  min-height: 38px;
+  padding: 9px 13px;
+  border: 1px solid var(--reader-line);
+  border-radius: 7px;
+  color: var(--reader-muted);
+  background: var(--reader-surface);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+
+.condensed > summary::-webkit-details-marker {
+  display: none;
+}
+
+.condensed > summary::before {
+  display: inline-block;
+  margin-right: 8px;
+  color: var(--reader-accent);
+  content: "＋";
+}
+
+.condensed[open] > summary::before {
+  content: "−";
+}
+
+.condensed > summary:hover {
+  border-color: color-mix(in srgb, var(--reader-accent) 42%, var(--reader-line));
+  color: var(--reader-text);
+}
+
+.condensed > summary:focus-visible,
+.summaryMobile > summary:focus-visible,
+.glossary:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 3px;
+}
+
+.condensed nav {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: min(100%, 620px);
+  max-height: min(70dvh, 620px);
+  overflow: auto;
+  padding: 15px 19px;
+  border: 1px solid var(--reader-line);
+  border-left: 2px solid var(--reader-accent);
+  color: var(--reader-text);
+  background: var(--reader-surface);
+  box-shadow: 0 16px 38px color-mix(in srgb, var(--reader-text) 12%, transparent);
+}
+
+.condensedList {
+  margin: 0;
+  padding-left: 20px;
+  font: 500 13px/1.5 var(--reader-sans);
+}
+
+.condensedList li {
+  padding: 5px 0 5px 3px;
+}
+
+.condensedList a {
+  color: var(--reader-text);
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+.condensedList a:hover {
+  color: var(--reader-accent);
+  text-decoration: underline;
+}
+
+.condensedList a span {
+  color: var(--reader-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.condensedList p {
+  margin: 3px 0 2px;
+  color: var(--reader-muted);
+  font: 400 12px/1.55 var(--reader-serif);
+}
+
+.root:has(.condensed[open]) :global(.next-reader-content .markdown-content .note-block) {
+  display: none;
+}
+
+.root :global(.next-reader-content .markdown-content .note-section.has-study-summary) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(13rem, 0.34fr);
+  column-gap: clamp(20px, 3vw, 42px);
+  align-items: start;
+}
+
+.root :global(.next-reader-content .markdown-content .note-section.has-study-summary > h2),
+.root :global(.next-reader-content .markdown-content .note-section.has-study-summary > h3) {
+  grid-column: 1;
+}
+
+.root :global(.next-reader-content .markdown-content .note-section.has-study-summary > .note-block),
+.root :global(.next-reader-content .markdown-content .note-section.has-study-summary > .note-section) {
+  grid-column: 1;
+}
+
+.summaryRail {
+  grid-column: 2;
+  grid-row: 1;
+  margin-top: 2em;
+  padding: 0 0 0 13px;
+  border-left: 2px solid color-mix(in srgb, var(--reader-accent) 55%, var(--reader-line));
+  color: var(--reader-muted);
+  font: 400 0.82em/1.55 var(--reader-serif);
+}
+
+.summaryRail p,
+.summaryMobile p {
+  margin: 4px 0 0 !important;
+  color: var(--reader-muted);
+  font: inherit;
+  white-space: pre-wrap;
+}
+
+.summaryLabel {
+  color: var(--reader-accent);
+  font: 650 10px/1.4 var(--reader-sans);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.summaryMobile {
+  display: none;
+  grid-column: 1 / -1;
+  margin: 10px 0 0;
+  color: var(--reader-muted);
+  font: 400 0.85em/1.5 var(--reader-serif);
+}
+
+.summaryMobile > summary {
+  width: fit-content;
+  color: var(--reader-accent);
+  font: 650 11px/1.5 var(--reader-sans);
+  cursor: pointer;
+}
+
+.glossary {
+  position: relative;
+  display: inline-block;
+  color: inherit;
+}
+
+.glossary abbr {
+  color: var(--reader-accent);
+  text-decoration: underline dotted color-mix(in srgb, var(--reader-accent) 70%, transparent);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+.glossarySrOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+  border: 0;
+}
+
+.glossaryDefinition {
+  position: absolute;
+  z-index: 8;
+  bottom: calc(100% + 8px);
+  left: 0;
+  display: block;
+  width: max-content;
+  max-width: min(22rem, 80vw);
+  padding: 8px 11px;
+  border-left: 2px solid var(--reader-accent);
+  color: var(--reader-muted);
+  background: var(--reader-surface);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--reader-text) 14%, transparent);
+  font: 400 0.85em/1.55 var(--reader-serif);
+  white-space: pre-wrap;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.glossary:hover .glossaryDefinition,
+.glossary:focus .glossaryDefinition {
+  visibility: visible;
+  opacity: 1;
+}
+
+@media (max-width: 760px) {
+  .root :global(.next-reader-content .markdown-content .note-section.has-study-summary) {
+    display: block;
+  }
+
+  .summaryRail {
+    display: none;
+  }
+
+  .summaryMobile {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .condensed > summary {
+    scroll-behavior: auto;
+  }
+}
