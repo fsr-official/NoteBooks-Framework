@@ -307,7 +307,8 @@ function renderMarkdownInline(
   mathEnabled: boolean,
 ): string {
   const rendered = renderMarkdownFragment(markdown, sourceInfo, mathEnabled).trim();
-  const paragraph = rendered.match(/^<p>([\s\S]*)<\/p>$/);
+  const noteBlock = rendered.match(/^<div class="note-block"[^>]*>([\s\S]*)<\/div>$/);
+  const paragraph = noteBlock?.[1].trim().match(/^<p>([\s\S]*)<\/p>$/);
   if (paragraph && !/<\/p>\s*<p>/.test(paragraph[1])) return paragraph[1];
 
   // Glossary definitions are inline content. Keep unusual block Markdown safe
