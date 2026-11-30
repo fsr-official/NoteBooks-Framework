@@ -284,24 +284,55 @@ function markerFor(markdown: string, index: number): string {
 function glossaryMarkup(
   match: MonolithicNoteGlossaryMatch,
   definitionId: string,
+  sourceInfo: RenderNoteSource,
+  mathEnabled: boolean,
 ): string {
-  const definition = escapeHtml(match.definition).replace(/\r\n|\r|\n/g, "<br>");
+  const definition = renderMarkdownInline(match.definition, sourceInfo, mathEnabled);
   const accessibleDefinition = escapeHtml(match.definition).replace(/\r\n|\r|\n/g, " ");
   return `<span class="${styles.glossary}" tabindex="0" role="term" aria-describedby="${definitionId}" title="${accessibleDefinition}"><abbr>${escapeHtml(match.displayText)}</abbr><span id="${definitionId}" class="${styles.glossarySrOnly}">Definition: ${accessibleDefinition}</span><span class="${styles.glossaryDefinition}" role="tooltip" aria-hidden="true">${definition}</span></span>`;
 }
 
-function summaryMarkup(summary: MonolithicNoteSummary): string {
-  const text = escapeHtml(summary.text).replace(/\r\n|\r|\n/g, "<br>");
+function renderMarkdownFragment(
+  markdown: string,
+  sourceInfo: RenderNoteSource,
+  mathEnabled: boolean,
+): string {
+  const source = mathEnabled ? markdown : escapeDisabledMath(markdown);
+  return renderNote(source, sourceInfo).html;
+}
+
+function renderMarkdownInline(
+  markdown: string,
+  sourceInfo: RenderNoteSource,
+  mathEnabled: boolean,
+): string {
+  const rendered = renderMarkdownFragment(markdown, sourceInfo, mathEnabled).trim();
+  const paragraph = rendered.match(/^<p>([\s\S]*)<\/p>$/);
+  if (paragraph && !/<\/p>\s*<p>/.test(paragraph[1])) return paragraph[1];
+
+  // Glossary definitions are inline content. Keep unusual block Markdown safe
+  // rather than placing block-level markup inside the inline tooltip element.
+  return escapeHtml(markdown).replace(/\r\n|\r|\n/g, "<br>");
+}
+
+function summaryMarkup(
+  summary: MonolithicNoteSummary,
+  sourceInfo: RenderNoteSource,
+  mathEnabled: boolean,
+): string {
+  const rendered = renderMarkdownFragment(summary.text, sourceInfo, mathEnabled);
   const accessibleName = `Summary for ${summary.headingId}`;
   return [
-    `<aside class="${styles.summaryRail}" aria-label="${escapeHtml(accessibleName)}"><span class="${styles.summaryLabel}">Study summary</span><p>${text}</p></aside>`,
-    `<details class="${styles.summaryMobile}" aria-label="${escapeHtml(accessibleName)}"><summary>Summary</summary><p>${text}</p></details>`,
+    `<aside class="${styles.summaryRail}" aria-label="${escapeHtml(accessibleName)}"><span class="${styles.summaryLabel}">Study summary</span><div>${rendered}</div></aside>`,
+    `<details class="${styles.summaryMobile}" aria-label="${escapeHtml(accessibleName)}"><summary>Summary</summary><div>${rendered}</div></details>`,
   ].join("");
 }
 
 function injectSummaries(
   html: string,
   summaries: MonolithicNoteSummary[],
+  sourceInfo: RenderNoteSource,
+  mathEnabled: boolean,
 ): string {
   const used = new Map<string, number>();
   let result = html;
@@ -322,7 +353,7 @@ function injectSummaries(
     let seen = 0;
     result = result.replace(heading, (match) => {
       if (seen++ !== occurrence) return match;
-      return `${match}${summaryMarkup(summary)}`;
+      return `${match}${summaryMarkup(summary, sourceInfo, mathEnabled)}`;
     });
     used.set(summary.headingId, occurrence + 1);
   }
@@ -331,20 +362,28 @@ function injectSummaries(
 
 function renderCondensedSections(
   sections: NoteSection[],
-  summaries: Map<string, string>,
+  summaries: Map<string, string[]>,
+  occurrences: Map<string, number>,
 ): ReactNode {
   return (
     <ol className={styles.condensedList}>
-      {sections.map((section) => (
-        <li key={`${section.number}-${section.id}-${section.level}`}>
-          <a href={`#${section.id}`}>
-            {section.number && <span>{section.number} </span>}
-            {section.title}
-          </a>
-          {summaries.has(section.id) && <p>{summaries.get(section.id)}</p>}
-          {section.children.length > 0 && renderCondensedSections(section.children, summaries)}
-        </li>
-      ))}
+      {sections.map((section) => {
+        const sectionSummaries = summaries.get(section.id);
+        const occurrence = occurrences.get(section.id) ?? 0;
+        const summary = sectionSummaries?.[occurrence];
+        if (summary !== undefined) occurrences.set(section.id, occurrence + 1);
+
+        return (
+          <li key={`${section.number}-${section.id}-${section.level}`}>
+            <a href={`#${section.id}`}>
+              {section.number && <span>{section.number} </span>}
+              {section.title}
+            </a>
+            {summary !== undefined && <p dangerouslySetInnerHTML={{ __html: summary }} />}
+            {section.children.length > 0 && renderCondensedSections(section.children, summaries, occurrences)}
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -352,10 +391,15 @@ function renderCondensedSections(
 function replaceGlossaryMarkers(
   html: string,
   markers: Map<string, MonolithicNoteGlossaryMatch>,
+  sourceInfo: RenderNoteSource,
+  mathEnabled: boolean,
 ): string {
   let result = html;
   for (const [marker, match] of markers) {
-    result = result.replaceAll(marker, glossaryMarkup(match, `${marker}-definition`));
+    result = result.replaceAll(
+      marker,
+      glossaryMarkup(match, `${marker}-definition`, sourceInfo, mathEnabled),
+    );
   }
   return result;
 }
@@ -395,8 +439,18 @@ function prepareV2Html(
   const tree = remapTree(rendered.tree, idMap);
   const searchIndex = remapSearchIndex(rendered.searchIndex, idMap);
   const htmlWithIds = remapHtmlIds(rendered.html, idMap);
-  const htmlWithSummaries = injectSummaries(htmlWithIds, parsed.flags.summary ? parsed.summaries : []);
-  const html = replaceGlossaryMarkers(htmlWithSummaries, markers);
+  const htmlWithSummaries = injectSummaries(
+    htmlWithIds,
+    parsed.flags.summary ? parsed.summaries : [],
+    sourceInfo,
+    parsed.flags.mathjax,
+  );
+  const html = replaceGlossaryMarkers(
+    htmlWithSummaries,
+    markers,
+    sourceInfo,
+    parsed.flags.mathjax,
+  );
 
   return { html, tree, searchIndex };
 }
@@ -409,19 +463,21 @@ export function MonolithicNoteRenderer({
   sourceInfo,
 }: MonolithicNoteRendererProps) {
   const rendered = prepareV2Html(parsed, sourceInfo);
-  const summaries = new Map(
-    (parsed.flags.summary ? parsed.summaries : []).map((summary) => [
-      summary.headingId,
-      summary.text,
-    ]),
-  );
+  const summaries = new Map<string, string[]>();
+  if (parsed.flags.summary) {
+    for (const summary of parsed.summaries) {
+      const entries = summaries.get(summary.headingId) ?? [];
+      entries.push(renderMarkdownInline(summary.text, sourceInfo, parsed.flags.mathjax));
+      summaries.set(summary.headingId, entries);
+    }
+  }
 
   return (
     <div className={`${styles.root} ${readerFontClassName}`}>
       <details className={styles.condensed}>
         <summary>Condensed view</summary>
         <nav aria-label="Condensed note outline">
-          {renderCondensedSections(rendered.tree, summaries)}
+          {renderCondensedSections(rendered.tree, summaries, new Map())}
         </nav>
       </details>
       <NextMarkdownReader
