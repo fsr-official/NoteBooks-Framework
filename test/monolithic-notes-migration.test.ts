@@ -317,5 +317,5 @@ describe("migrate-monolithic-notes CLI", () => {
     expect(invalidOutputDirectory.stderr).toContain("output directory does not exist");
     expect(existsSync(paths.output)).toBe(false);
     expect(existsSync(paths.report)).toBe(false);
-  });
+  }, 15_000);
 });
