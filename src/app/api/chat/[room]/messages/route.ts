@@ -114,6 +114,32 @@ async function postMessage(request: Request, context: RouteContext) {
     if (!turnstileToken) {
       return jsonError("Complete the security verification before posting.", 403);
     }
+    const ip = requestIp(request);
+    if (!ip && process.env.NODE_ENV === "production") {
+      console.error("Chat rate limiter cannot determine the request IP");
+      return jsonError("Chat protection is temporarily unavailable.", 503);
+    }
+    try {
+      const ipLimit = await consumeChatRateLimit(
+        hashIdentifier(ip ?? "local-development"),
+        "anonymous-ip",
+      );
+      if (!ipLimit.allowed) {
+        return jsonError("This network has reached the chat message limit.", 429, {
+          "Retry-After": String(ipLimit.retryAfterSeconds),
+        });
+      }
+      const browserLimit = await consumeChatRateLimit(hashIdentifier(visitorId), "anonymous-browser");
+      if (!browserLimit.allowed) {
+        return jsonError("This browser has reached the chat message limit.", 429, {
+          "Retry-After": String(browserLimit.retryAfterSeconds),
+        });
+      }
+    } catch (error) {
+      console.error("Chat protection unavailable", error);
+      return jsonError("Chat protection is temporarily unavailable.", 503);
+    }
+
     let captchaResult;
     try {
       captchaResult = await verifyTurnstileToken(turnstileToken);
@@ -124,11 +150,6 @@ async function postMessage(request: Request, context: RouteContext) {
     const url = new URL(request.url);
     if (!isTurnstileVerificationValid(captchaResult, "chat-send", url.hostname)) {
       return jsonError("The security verification is invalid or expired.", 403);
-    }
-    const ip = requestIp(request);
-    if (!ip && process.env.NODE_ENV === "production") {
-      console.error("Chat rate limiter cannot determine the request IP");
-      return jsonError("Chat protection is temporarily unavailable.", 503);
     }
     moderationId = `anon:${hashIdentifier(ip ?? "local-development")}:${hashIdentifier(visitorId)}`;
     userName = "Guest";
@@ -146,21 +167,6 @@ async function postMessage(request: Request, context: RouteContext) {
       if (!rateLimit.allowed) {
         return jsonError("You’ve reached the chat message limit. Please try again later.", 429, {
           "Retry-After": String(rateLimit.retryAfterSeconds),
-        });
-      }
-    } else {
-      const ip = requestIp(request);
-      const visitorId = record.visitorId as string;
-      const ipLimit = await consumeChatRateLimit(hashIdentifier(ip ?? "local-development"), "anonymous-ip");
-      if (!ipLimit.allowed) {
-        return jsonError("This network has reached the chat message limit.", 429, {
-          "Retry-After": String(ipLimit.retryAfterSeconds),
-        });
-      }
-      const browserLimit = await consumeChatRateLimit(hashIdentifier(visitorId), "anonymous-browser");
-      if (!browserLimit.allowed) {
-        return jsonError("This browser has reached the chat message limit.", 429, {
-          "Retry-After": String(browserLimit.retryAfterSeconds),
         });
       }
     }
