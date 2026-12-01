@@ -6,17 +6,23 @@ const {
   getAuthenticatedAccount,
   listChatMessages,
   postChatMessage,
+  verifyTurnstileToken,
+  isTurnstileVerificationValid,
 } = vi.hoisted(() => ({
   acquireChatCooldown: vi.fn(),
   consumeChatRateLimit: vi.fn(),
   getAuthenticatedAccount: vi.fn(),
   listChatMessages: vi.fn(),
   postChatMessage: vi.fn(),
+  verifyTurnstileToken: vi.fn(),
+  isTurnstileVerificationValid: vi.fn(),
 }));
 
 vi.mock("../src/lib/authenticated-account", () => ({ getAuthenticatedAccount }));
 vi.mock("../src/lib/chat/rate-limit", () => ({ consumeChatRateLimit }));
 vi.mock("../src/lib/chat/store", () => ({ acquireChatCooldown, listChatMessages, postChatMessage }));
+vi.mock("../src/lib/turnstile-verification", () => ({ verifyTurnstileToken }));
+vi.mock("../src/lib/turnstile-policy", () => ({ isTurnstileVerificationValid }));
 
 import { GET, POST } from "../src/app/api/chat/[room]/messages/route";
 
@@ -58,6 +64,8 @@ beforeEach(() => {
     request.headers.has("authorization") ? account : null);
   acquireChatCooldown.mockResolvedValue({ allowed: true });
   consumeChatRateLimit.mockResolvedValue({ allowed: true });
+  verifyTurnstileToken.mockResolvedValue({ success: true, action: "chat-send", hostname: "notes.example" });
+  isTurnstileVerificationValid.mockReturnValue(true);
   listChatMessages.mockResolvedValue([stored(1), stored(2)]);
   postChatMessage.mockImplementation(async (input) => ({ seq: 3, createdAt: 5000, ...input }));
 });
@@ -118,10 +126,29 @@ describe("POST /api/chat/[room]/messages", () => {
     }));
   });
 
-  it("requires a valid sign-in", async () => {
-    expect((await post({ text: "hi" }, { authenticated: false })).status).toBe(401);
+  it("allows guest posting only after Turnstile and browser identity validation", async () => {
     getAuthenticatedAccount.mockResolvedValueOnce(null);
-    expect((await post({ text: "hi" })).status).toBe(401);
+    const response = await post({
+      text: "hi",
+      turnstileToken: "valid-token",
+      visitorId: "123e4567-e89b-42d3-a456-426614174000",
+    }, { authenticated: false });
+    expect(response.status).toBe(201);
+    expect(verifyTurnstileToken).toHaveBeenCalledWith("valid-token");
+    expect(postChatMessage).toHaveBeenCalledWith(expect.objectContaining({
+      userName: "Guest",
+      text: "hi",
+    }));
+  });
+
+  it("rejects guest posting without Turnstile or a valid browser identity", async () => {
+    getAuthenticatedAccount.mockResolvedValueOnce(null);
+    expect((await post({ text: "hi" }, { authenticated: false })).status).toBe(400);
+    expect((await post({
+      text: "hi",
+      turnstileToken: "valid-token",
+      visitorId: "not-a-uuid",
+    }, { authenticated: false })).status).toBe(400);
     expect(postChatMessage).not.toHaveBeenCalled();
   });
 

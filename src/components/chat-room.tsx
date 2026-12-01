@@ -11,6 +11,7 @@ import {
   type PublicChatMessage,
 } from "@/lib/chat/messages";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { AuthCaptcha } from "@/components/auth-captcha";
 
 const POLL_ACTIVE_MS = 4_000;
 const POLL_IDLE_MS = 15_000;
@@ -34,6 +35,9 @@ export function ChatRoomView({ room }: { room: ChatRoom }) {
   const [coolingDown, setCoolingDown] = useState(false);
   const [sendError, setSendError] = useState("");
   const [unread, setUnread] = useState(0);
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaError, setCaptchaError] = useState("");
+  const visitorIdRef = useRef("");
 
   const logRef = useRef<HTMLDivElement>(null);
   const cursorRef = useRef<number | null>(null);
@@ -80,6 +84,15 @@ export function ChatRoomView({ room }: { room: ChatRoom }) {
       queueMicrotask(() => { if (active) setSignedIn(false); });
     }
     return () => { active = false; unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    let visitorId = localStorage.getItem("notebooks:chat:visitor-id") ?? "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(visitorId)) {
+      visitorId = crypto.randomUUID();
+      localStorage.setItem("notebooks:chat:visitor-id", visitorId);
+    }
+    visitorIdRef.current = visitorId;
   }, []);
 
   // Polling: adaptive interval, paused while the tab is hidden, backs off on errors.
@@ -179,15 +192,20 @@ export function ChatRoomView({ room }: { room: ChatRoom }) {
     try {
       const { data } = await getSupabaseBrowserClient().auth.getSession();
       const token = data.session?.access_token;
-      if (!token) {
-        setSignedIn(false);
-        setSendError("Your sign-in has expired. Please sign in again.");
+      if (!token && !captchaToken) {
+        setSendError("Complete the security verification before posting.");
         return;
       }
       const response = await fetch(`/api/chat/${room}/messages`, {
         method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ text }),
+        headers: {
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          text,
+          ...(token ? {} : { turnstileToken: captchaToken, visitorId: visitorIdRef.current }),
+        }),
       });
       const body = await response.json().catch(() => null) as { message?: unknown; error?: unknown } | null;
       if (response.status === 201 && body) {
@@ -256,9 +274,34 @@ export function ChatRoomView({ room }: { room: ChatRoom }) {
       {loaded && connectionNote && <p className="chat-status" role="status">{connectionNote}</p>}
 
       {signedIn === false ? (
-        <p className="chat-signin">
-          <Link href="/login">Sign in</Link> to join the conversation.
-        </p>
+        <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+          <p className="chat-signin">
+            You can chat as a guest or <Link href="/login">sign in</Link>.
+          </p>
+          <AuthCaptcha
+            action="chat-send"
+            onVerify={setCaptchaToken}
+            onError={setCaptchaError}
+          />
+          {captchaError && <p className="chat-error" role="alert">{captchaError}</p>}
+          <label htmlFor="chat-draft" className="chat-visually-hidden">Message</label>
+          <textarea
+            id="chat-draft"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={handleKeyDown}
+            maxLength={CHAT_MAX_LENGTH}
+            rows={2}
+            placeholder="Write a guest message… (Enter to send, Shift+Enter for a new line)"
+          />
+          <div className="chat-composer-row">
+            <span className="chat-counter" aria-live="off">{draft.length}/{CHAT_MAX_LENGTH}</span>
+            <button type="submit" disabled={sending || coolingDown || draft.trim().length === 0 || !captchaToken}>
+              {sending ? "Sending…" : "Send"}
+            </button>
+          </div>
+          {sendError && <p className="chat-error" role="alert">{sendError}</p>}
+        </form>
       ) : (
         <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
           <label htmlFor="chat-draft" className="chat-visually-hidden">Message</label>

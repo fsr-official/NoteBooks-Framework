@@ -53,6 +53,7 @@ test("landing nav keeps shared destinations, active state, collections, and keyb
     ["Commerce", "/commerce"],
     ["Humanities", "/humanities"],
     ["Developers", "/developers"],
+    ["Chat", "/chat"],
     ["Account", "/account"],
     ["Join", "/register"],
   ]) {

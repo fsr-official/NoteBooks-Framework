@@ -17,7 +17,6 @@ export default defineConfig({
   use: {
     baseURL,
     browserName: "chromium",
-    channel: "chrome",
     headless: true,
   },
   webServer: {
