@@ -184,13 +184,21 @@ async function postMessage(request: Request, context: RouteContext) {
 
   // A Discord mirror is additive only: Redis remains the source of truth, and
   // Discord outages must not turn a successfully stored chat message into a 502.
-  await mirrorChatMessageToDiscord({
-    room,
-    userName: message.userName,
-    text: message.text,
-  }).catch((error) => {
+  try {
+    const result = await mirrorChatMessageToDiscord({
+      room,
+      userName: message.userName,
+      text: message.text,
+    });
+    if (!result.mirrored && result.reason !== "not_configured") {
+      console.error("Chat Discord mirror failed", {
+        reason: result.reason,
+        ...(result.reason === "http_error" ? { status: result.status } : {}),
+      });
+    }
+  } catch (error) {
     console.error("Chat Discord mirror failed", error);
-  });
+  }
 
   return NextResponse.json(
     { message: toPublicMessage(message) },

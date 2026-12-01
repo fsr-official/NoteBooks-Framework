@@ -10,11 +10,16 @@ export interface DiscordChatMirrorInput {
   room: string;
 }
 
+export type DiscordChatMirrorResult =
+  | { mirrored: true }
+  | { mirrored: false; reason: "not_configured" | "timeout" | "request_failed" }
+  | { mirrored: false; reason: "http_error"; status: number };
+
 export async function mirrorChatMessageToDiscord(
   input: DiscordChatMirrorInput,
-): Promise<{ mirrored: boolean }> {
+): Promise<DiscordChatMirrorResult> {
   const webhookUrl = process.env.DISCORD_COMMUNITY_WEBHOOK_URL?.trim();
-  if (!webhookUrl) return { mirrored: false };
+  if (!webhookUrl) return { mirrored: false, reason: "not_configured" };
 
   const userName = input.userName.trim().slice(0, DISCORD_USERNAME_LIMIT) || "NoteBooks reader";
   const prefix = `[${input.room}] ${userName}: `;
@@ -33,9 +38,13 @@ export async function mirrorChatMessageToDiscord(
       }),
       signal: controller.signal,
     });
-    return { mirrored: response.ok };
+    return response.ok
+      ? { mirrored: true }
+      : { mirrored: false, reason: "http_error", status: response.status };
   } catch {
-    return { mirrored: false };
+    return controller.signal.aborted
+      ? { mirrored: false, reason: "timeout" }
+      : { mirrored: false, reason: "request_failed" };
   } finally {
     clearTimeout(timeout);
   }

@@ -5,6 +5,7 @@ const {
   consumeChatRateLimit,
   getAuthenticatedAccount,
   listChatMessages,
+  mirrorChatMessageToDiscord,
   postChatMessage,
   verifyTurnstileToken,
   isTurnstileVerificationValid,
@@ -13,6 +14,7 @@ const {
   consumeChatRateLimit: vi.fn(),
   getAuthenticatedAccount: vi.fn(),
   listChatMessages: vi.fn(),
+  mirrorChatMessageToDiscord: vi.fn(),
   postChatMessage: vi.fn(),
   verifyTurnstileToken: vi.fn(),
   isTurnstileVerificationValid: vi.fn(),
@@ -21,6 +23,7 @@ const {
 vi.mock("../src/lib/authenticated-account", () => ({ getAuthenticatedAccount }));
 vi.mock("../src/lib/chat/rate-limit", () => ({ consumeChatRateLimit }));
 vi.mock("../src/lib/chat/store", () => ({ acquireChatCooldown, listChatMessages, postChatMessage }));
+vi.mock("../src/lib/chat/discord", () => ({ mirrorChatMessageToDiscord }));
 vi.mock("../src/lib/turnstile-verification", () => ({ verifyTurnstileToken }));
 vi.mock("../src/lib/turnstile-policy", () => ({ isTurnstileVerificationValid }));
 
@@ -63,6 +66,7 @@ beforeEach(() => {
   getAuthenticatedAccount.mockImplementation(async (request: Request) =>
     request.headers.has("authorization") ? account : null);
   acquireChatCooldown.mockResolvedValue({ allowed: true });
+  mirrorChatMessageToDiscord.mockResolvedValue({ mirrored: false, reason: "not_configured" });
   consumeChatRateLimit.mockResolvedValue({ allowed: true });
   verifyTurnstileToken.mockResolvedValue({ success: true, action: "chat-send", hostname: "notes.example" });
   isTurnstileVerificationValid.mockReturnValue(true);
@@ -205,5 +209,19 @@ describe("POST /api/chat/[room]/messages", () => {
   it("returns 503 if the message cannot be stored", async () => {
     postChatMessage.mockRejectedValue(new Error("redis down"));
     expect((await post({ text: "hi" })).status).toBe(503);
+  });
+
+  it("logs Discord mirror failures without failing a stored chat message", async () => {
+    mirrorChatMessageToDiscord.mockResolvedValueOnce({
+      mirrored: false,
+      reason: "http_error",
+      status: 429,
+    });
+    const response = await post({ text: "hi" });
+    expect(response.status).toBe(201);
+    expect(console.error).toHaveBeenCalledWith("Chat Discord mirror failed", {
+      reason: "http_error",
+      status: 429,
+    });
   });
 });

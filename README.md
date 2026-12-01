@@ -86,7 +86,7 @@ Posting uses a three-second sender cooldown, account-based limits for signed-in 
 
 Community chat uses Upstash Redis as the source of truth. Configure `KV_REST_API_URL` and `KV_REST_API_TOKEN` for the server before enabling it in production.
 
-For an optional one-way Discord mirror, create a webhook in the target Discord channel and set `DISCORD_COMMUNITY_WEBHOOK_URL` in the server environment. After a message is stored in Redis, the site sends its room, username, and text to Discord. Discord mentions are disabled, and a Discord outage or timeout does not remove or reject the Redis message. Discord remains outbound-only: Discord messages do not read back into this site. Guest posting is protected by Turnstile; chat AI and moderation controls remain separate roadmap items.
+For an optional one-way Discord mirror, create a webhook in the target Discord channel and set `DISCORD_COMMUNITY_WEBHOOK_URL` in the server environment. After a message is stored in Redis, the site sends its room, username, and text to Discord. Discord mentions are disabled, and a Discord outage or timeout does not remove or reject the Redis message. Mirror delivery is best-effort, limited to a two-second request timeout, and not retried; HTTP, network, and timeout failures are logged without including the webhook URL or message text. Discord remains outbound-only: Discord messages do not read back into this site. Guest posting is protected by Turnstile; chat AI and moderation controls remain separate roadmap items.
 
 Recommended setup with Resend when you have a verified sending domain:
 
