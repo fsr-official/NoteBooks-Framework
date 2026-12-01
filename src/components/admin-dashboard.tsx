@@ -499,6 +499,7 @@ export function AdminDashboard() {
         </div>
         <div className="admin-header-actions">
           <button className="admin-secondary-button" disabled={busy} onClick={() => void refresh()} type="button">Refresh data</button>
+          <Link className="admin-secondary-button" href="/admin/chat">Chat moderation</Link>
           <Link className="admin-secondary-button" href="/">View library</Link>
           <button className="admin-secondary-button" onClick={() => void signOut()} type="button">Sign out</button>
         </div>

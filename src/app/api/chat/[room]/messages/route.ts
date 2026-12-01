@@ -9,8 +9,14 @@ import {
   validateChatText,
 } from "@/lib/chat/messages";
 import { consumeChatRateLimit } from "@/lib/chat/rate-limit";
-import { acquireChatCooldown, listChatMessages, postChatMessage } from "@/lib/chat/store";
+import {
+  acquireChatCooldown,
+  listChatMessages,
+  listChatModerationUpdates,
+  postChatMessage,
+} from "@/lib/chat/store";
 import { mirrorChatMessageToDiscord } from "@/lib/chat/discord";
+import { getActiveChatSanction } from "@/lib/chat/moderation";
 import { isTurnstileVerificationValid } from "@/lib/turnstile-policy";
 import { verifyTurnstileToken } from "@/lib/turnstile-verification";
 import { withApiTelemetry } from "@/lib/api-telemetry";
@@ -48,12 +54,19 @@ async function getMessages(request: Request, context: RouteContext) {
   const { room } = await context.params;
   if (!isChatRoom(room)) return jsonError("Chat room not found.", 404);
 
-  const cursor = parseChatCursor(new URL(request.url).searchParams.get("after"));
+  const searchParams = new URL(request.url).searchParams;
+  const cursor = parseChatCursor(searchParams.get("after"));
   if (!cursor.ok) return jsonError("The after cursor must be a non-negative integer.", 400);
+  const moderationAfter = parseChatCursor(searchParams.get("moderationAfter"));
+  if (!moderationAfter.ok) return jsonError("The moderation cursor must be a non-negative integer.", 400);
 
   let messages;
+  let moderationUpdates;
   try {
-    messages = await listChatMessages(room, cursor.after);
+    [messages, moderationUpdates] = await Promise.all([
+      listChatMessages(room, cursor.after),
+      listChatModerationUpdates(room, moderationAfter.after ?? 0),
+    ]);
   } catch (error) {
     console.error("Chat messages could not be read", error);
     return jsonError("Chat is temporarily unavailable.", 503);
@@ -62,7 +75,11 @@ async function getMessages(request: Request, context: RouteContext) {
   // Public data, identical for everyone with the same cursor: let the CDN
   // collapse many pollers into ~1 Redis read per few seconds.
   return NextResponse.json(
-    { messages: messages.map(toPublicMessage) },
+    {
+      messages: messages.map(toPublicMessage),
+      moderationUpdates: moderationUpdates.messages.map(toPublicMessage),
+      moderationCursor: moderationUpdates.cursor,
+    },
     { headers: { "Cache-Control": "public, max-age=0, s-maxage=3" } },
   );
 }
@@ -153,6 +170,16 @@ async function postMessage(request: Request, context: RouteContext) {
     }
     moderationId = `anon:${hashIdentifier(ip ?? "local-development")}:${hashIdentifier(visitorId)}`;
     userName = "Guest";
+  }
+
+  try {
+    const sanction = await getActiveChatSanction(moderationId);
+    if (sanction) {
+      return jsonError("You cannot post in chat right now.", 403);
+    }
+  } catch (error) {
+    console.error("Chat moderation status could not be checked", error);
+    return jsonError("Chat protection is temporarily unavailable.", 503);
   }
 
   try {
