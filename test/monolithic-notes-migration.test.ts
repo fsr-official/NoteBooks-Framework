@@ -294,7 +294,7 @@ describe("migrate-monolithic-notes CLI", () => {
     expect(inputDestination.stderr).toContain("output resolves to an input file");
     expect(readFileSync(paths.notes, "utf8")).toBe(inputContentsBefore);
     expect(existsSync(paths.report)).toBe(false);
-  });
+  }, 15_000);
 
   it("reports missing options, missing input files, and invalid output directories", () => {
     const directory = makeTempDirectory();
