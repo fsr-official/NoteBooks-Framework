@@ -2,6 +2,7 @@ import localFont from "next/font/local";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { NextMarkdownReader } from "@/components/next-markdown-reader";
+import { MonolithicNoteRenderer } from "@/components/monolithic-notes/monolithic-note-renderer";
 import { ChapterReader } from "@/components/chapter-bundle/chapter-reader";
 import { PrecompiledHtmlReader } from "@/components/precompiled-html-reader/reader";
 import { getChapterBundle } from "@/lib/chapter-bundle/server";
@@ -10,6 +11,7 @@ import { renderNote, type RenderedNote } from "@/lib/markdown/renderer";
 import { MdxCompileError, renderMdxNote } from "@/lib/markdown/mdx-compiler";
 import { localPrecompiledHtmlDirectory, readLocalPrecompiledHtml } from "@/lib/precompiled-html";
 import { getReadRouteDataProvider } from "@/lib/read-route-data";
+import { parseMonolithicNote } from "@/lib/monolithic-notes/parser";
 import "katex/dist/katex.min.css";
 import "../reader-redesign.css";
 import "../chapter-reader.css";
@@ -165,6 +167,28 @@ export default async function ReadPage({
   const fileSha = response?.headers.get("X-File-SHA") ?? "";
   const resolvedBranch = response?.headers.get("X-Repository-Branch") ?? branch;
   const sourceInfo = { owner, repository, branch: resolvedBranch, filePath: path };
+
+  if (!isMdxFile && /\.(?:md|markdown)$/i.test(path)) {
+    const parsed = parseMonolithicNote(source);
+    if (parsed.mode === "v2") {
+      return (
+        <MonolithicNoteRenderer
+          backHref={returnTo}
+          file={{
+            owner,
+            repository,
+            branch: resolvedBranch,
+            path,
+            fileName: path.split("/").at(-1) ?? path,
+            fileSha,
+          }}
+          parsed={parsed}
+          readerFontClassName={readerSerif.variable}
+          sourceInfo={sourceInfo}
+        />
+      );
+    }
+  }
 
   const chapterId = mdxRenderingEnabled
     ? precompiledChapterId(owner, repository, path)
