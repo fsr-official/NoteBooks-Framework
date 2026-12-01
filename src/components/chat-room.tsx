@@ -37,6 +37,7 @@ export function ChatRoomView({ room }: { room: ChatRoom }) {
   const [unread, setUnread] = useState(0);
   const [captchaToken, setCaptchaToken] = useState("");
   const [captchaError, setCaptchaError] = useState("");
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
   const visitorIdRef = useRef("");
 
   const logRef = useRef<HTMLDivElement>(null);
@@ -189,6 +190,7 @@ export function ChatRoomView({ room }: { room: ChatRoom }) {
     if (!text || sending || coolingDown) return;
     setSending(true);
     setSendError("");
+    let guestCaptchaAttempted = false;
     try {
       const { data } = await getSupabaseBrowserClient().auth.getSession();
       const token = data.session?.access_token;
@@ -196,6 +198,7 @@ export function ChatRoomView({ room }: { room: ChatRoom }) {
         setSendError("Complete the security verification before posting.");
         return;
       }
+      guestCaptchaAttempted = !token;
       const response = await fetch(`/api/chat/${room}/messages`, {
         method: "POST",
         headers: {
@@ -229,6 +232,10 @@ export function ChatRoomView({ room }: { room: ChatRoom }) {
     } catch {
       setSendError("Network error. Your message was not sent.");
     } finally {
+      if (guestCaptchaAttempted) {
+        setCaptchaToken("");
+        setCaptchaResetKey((current) => current + 1);
+      }
       setSending(false);
     }
   }
@@ -282,6 +289,7 @@ export function ChatRoomView({ room }: { room: ChatRoom }) {
             action="chat-send"
             onVerify={setCaptchaToken}
             onError={setCaptchaError}
+            resetKey={captchaResetKey}
           />
           {captchaError && <p className="chat-error" role="alert">{captchaError}</p>}
           <label htmlFor="chat-draft" className="chat-visually-hidden">Message</label>

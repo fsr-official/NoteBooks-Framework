@@ -88,8 +88,7 @@ async function postMessage(request: Request, context: RouteContext) {
     ? payload as Record<string, unknown>
     : {};
 
-  // Posting requires a signed-in account. Identity always comes from the
-  // verified session — never from the request body.
+  // Signed-in identity comes only from the verified session, never the body.
   let account;
   try {
     account = await getAuthenticatedAccount(request);

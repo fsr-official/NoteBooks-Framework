@@ -32,6 +32,7 @@ export default defineConfig({
       TRUSTED_MDX_REPOSITORIES: "notebooks-c2-fixture/read-c2-fixture",
       NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:3218",
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_local_test_only",
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
       SUPABASE_URL: "http://127.0.0.1:3218",
       SUPABASE_SERVICE_ROLE_KEY: "",
       UPSTASH_REDIS_REST_URL: "",
