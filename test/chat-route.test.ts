@@ -1,22 +1,34 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
   acquireChatCooldown,
   consumeChatRateLimit,
   getAuthenticatedAccount,
   listChatMessages,
+  mirrorChatMessageToDiscord,
   postChatMessage,
+  verifyTurnstileToken,
+  isTurnstileVerificationValid,
 } = vi.hoisted(() => ({
   acquireChatCooldown: vi.fn(),
   consumeChatRateLimit: vi.fn(),
   getAuthenticatedAccount: vi.fn(),
   listChatMessages: vi.fn(),
+  mirrorChatMessageToDiscord: vi.fn(),
   postChatMessage: vi.fn(),
+  verifyTurnstileToken: vi.fn(),
+  isTurnstileVerificationValid: vi.fn(),
 }));
 
 vi.mock("../src/lib/authenticated-account", () => ({ getAuthenticatedAccount }));
 vi.mock("../src/lib/chat/rate-limit", () => ({ consumeChatRateLimit }));
 vi.mock("../src/lib/chat/store", () => ({ acquireChatCooldown, listChatMessages, postChatMessage }));
+vi.mock("../src/lib/chat/discord", () => ({ mirrorChatMessageToDiscord }));
+vi.mock("../src/lib/api-telemetry", () => ({
+  withApiTelemetry: (_route: string, _method: string, handler: (...args: never[]) => Promise<Response>) => handler,
+}));
+vi.mock("../src/lib/turnstile-verification", () => ({ verifyTurnstileToken }));
+vi.mock("../src/lib/turnstile-policy", () => ({ isTurnstileVerificationValid }));
 
 import { GET, POST } from "../src/app/api/chat/[room]/messages/route";
 
@@ -33,13 +45,14 @@ function get(query = "", room = "global") {
   return GET(new Request(`https://notes.example/api/chat/${room}/messages${query}`), context(room));
 }
 
-function post(body: unknown, { authenticated = true, room = "global", raw }: {
-  authenticated?: boolean; room?: string; raw?: string;
+function post(body: unknown, { authenticated = true, room = "global", raw, headers = {} }: {
+  authenticated?: boolean; room?: string; raw?: string; headers?: Record<string, string>;
 } = {}) {
   return POST(new Request(`https://notes.example/api/chat/${room}/messages`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      ...headers,
       ...(authenticated ? { authorization: "Bearer valid-access-token" } : {}),
     },
     body: raw ?? JSON.stringify(body),
@@ -50,6 +63,10 @@ const stored = (seq: number) => ({
   seq, room: "global" as const, accountId: "secret-account-id", userName: "Ann", text: `m${seq}`, createdAt: 1000 + seq,
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -57,7 +74,10 @@ beforeEach(() => {
   getAuthenticatedAccount.mockImplementation(async (request: Request) =>
     request.headers.has("authorization") ? account : null);
   acquireChatCooldown.mockResolvedValue({ allowed: true });
+  mirrorChatMessageToDiscord.mockResolvedValue({ mirrored: false, reason: "not_configured" });
   consumeChatRateLimit.mockResolvedValue({ allowed: true });
+  verifyTurnstileToken.mockResolvedValue({ success: true, action: "chat-send", hostname: "notes.example" });
+  isTurnstileVerificationValid.mockReturnValue(true);
   listChatMessages.mockResolvedValue([stored(1), stored(2)]);
   postChatMessage.mockImplementation(async (input) => ({ seq: 3, createdAt: 5000, ...input }));
 });
@@ -118,10 +138,117 @@ describe("POST /api/chat/[room]/messages", () => {
     }));
   });
 
-  it("requires a valid sign-in", async () => {
-    expect((await post({ text: "hi" }, { authenticated: false })).status).toBe(401);
+  it("allows guest posting only after Turnstile and browser identity validation", async () => {
     getAuthenticatedAccount.mockResolvedValueOnce(null);
-    expect((await post({ text: "hi" })).status).toBe(401);
+    const response = await post({
+      text: "hi",
+      turnstileToken: "valid-token",
+      visitorId: "123e4567-e89b-42d3-a456-426614174000",
+    }, { authenticated: false });
+    expect(response.status).toBe(201);
+    expect(consumeChatRateLimit).toHaveBeenNthCalledWith(1, expect.stringMatching(/^[0-9a-f]{64}$/), "anonymous-ip");
+    expect(consumeChatRateLimit).toHaveBeenNthCalledWith(2, expect.stringMatching(/^[0-9a-f]{64}$/), "anonymous-browser");
+    expect(consumeChatRateLimit.mock.invocationCallOrder[1])
+      .toBeLessThan(verifyTurnstileToken.mock.invocationCallOrder[0]);
+    expect(verifyTurnstileToken).toHaveBeenCalledWith("valid-token");
+    expect(postChatMessage).toHaveBeenCalledWith(expect.objectContaining({
+      userName: "Guest",
+      text: "hi",
+    }));
+  });
+
+  it("rejects guest posting without Turnstile or a valid browser identity", async () => {
+    getAuthenticatedAccount.mockResolvedValueOnce(null);
+    expect((await post({ text: "hi" }, { authenticated: false })).status).toBe(400);
+    expect((await post({
+      text: "hi",
+      turnstileToken: "valid-token",
+      visitorId: "not-a-uuid",
+    }, { authenticated: false })).status).toBe(400);
+    expect(postChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits guest verification attempts before calling Cloudflare", async () => {
+    getAuthenticatedAccount.mockResolvedValueOnce(null);
+    consumeChatRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSeconds: 37 });
+    const response = await post({
+      text: "hi",
+      turnstileToken: "invalid-token",
+      visitorId: "123e4567-e89b-42d3-a456-426614174000",
+    }, { authenticated: false, headers: { "x-real-ip": "203.0.113.10" } });
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("37");
+    expect(verifyTurnstileToken).not.toHaveBeenCalled();
+    expect(postChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits guest browsers before calling Cloudflare", async () => {
+    getAuthenticatedAccount.mockResolvedValueOnce(null);
+    consumeChatRateLimit
+      .mockResolvedValueOnce({ allowed: true })
+      .mockResolvedValueOnce({ allowed: false, retryAfterSeconds: 19 });
+    const response = await post({
+      text: "hi",
+      turnstileToken: "valid-token",
+      visitorId: "123e4567-e89b-42d3-a456-426614174000",
+    }, { authenticated: false, headers: { "x-real-ip": "203.0.113.10" } });
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("19");
+    expect(consumeChatRateLimit).toHaveBeenCalledTimes(2);
+    expect(verifyTurnstileToken).not.toHaveBeenCalled();
+    expect(postChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("fails closed in production when guest requests have no trustworthy IP", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    getAuthenticatedAccount.mockResolvedValueOnce(null);
+    const response = await post({
+      text: "hi",
+      turnstileToken: "valid-token",
+      visitorId: "123e4567-e89b-42d3-a456-426614174000",
+    }, { authenticated: false });
+
+    expect(response.status).toBe(503);
+    expect(consumeChatRateLimit).not.toHaveBeenCalled();
+    expect(verifyTurnstileToken).not.toHaveBeenCalled();
+    expect(postChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("rejects a Turnstile response with a mismatched action or hostname", async () => {
+    getAuthenticatedAccount.mockResolvedValueOnce(null);
+    verifyTurnstileToken.mockResolvedValueOnce({
+      success: true,
+      action: "other-action",
+      hostname: "notes.example",
+    });
+    isTurnstileVerificationValid.mockReturnValueOnce(false);
+    const response = await post({
+      text: "hi",
+      turnstileToken: "valid-token",
+      visitorId: "123e4567-e89b-42d3-a456-426614174000",
+    }, { authenticated: false });
+
+    expect(response.status).toBe(403);
+    expect(isTurnstileVerificationValid).toHaveBeenCalledWith(
+      { success: true, action: "other-action", hostname: "notes.example" },
+      "chat-send",
+      "notes.example",
+    );
+    expect(postChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Turnstile verification is unavailable", async () => {
+    getAuthenticatedAccount.mockResolvedValueOnce(null);
+    verifyTurnstileToken.mockRejectedValueOnce(new Error("Cloudflare unavailable"));
+    const response = await post({
+      text: "hi",
+      turnstileToken: "valid-token",
+      visitorId: "123e4567-e89b-42d3-a456-426614174000",
+    }, { authenticated: false, headers: { "x-real-ip": "203.0.113.10" } });
+
+    expect(response.status).toBe(503);
     expect(postChatMessage).not.toHaveBeenCalled();
   });
 
@@ -178,5 +305,19 @@ describe("POST /api/chat/[room]/messages", () => {
   it("returns 503 if the message cannot be stored", async () => {
     postChatMessage.mockRejectedValue(new Error("redis down"));
     expect((await post({ text: "hi" })).status).toBe(503);
+  });
+
+  it("logs Discord mirror failures without failing a stored chat message", async () => {
+    mirrorChatMessageToDiscord.mockResolvedValueOnce({
+      mirrored: false,
+      reason: "http_error",
+      status: 429,
+    });
+    const response = await post({ text: "hi" });
+    expect(response.status).toBe(201);
+    expect(console.error).toHaveBeenCalledWith("Chat Discord mirror failed", {
+      reason: "http_error",
+      status: 429,
+    });
   });
 });

@@ -78,6 +78,16 @@ Chat history is stored per note in the current browser and can only be cleared f
 
 Set the `GROQ_API_KEY_*` variables in the server's environment, never in `NEXT_PUBLIC_*` variables. The private admin console shows per-slot aggregate requests, token totals, and observed cooldown state, and lets an administrator disable or re-enable a configured slot without exposing its secret. Aggregate metrics are retained in minute buckets for 30 days; account-level usage remains limited to signed-in users. Apply `supabase/migrations/20261118200000_ai_usage_tracking.sql` and `supabase/migrations/20261119120000_ai_provider_key_admin.sql` before enabling AI chat in production. Keep the existing Upstash and Supabase service-role settings configured.
 
+### Community chat
+
+The `/chat` route provides a public, cursor-polled community room. Anyone can read messages. Posting is available to verified Supabase accounts or Turnstile-verified guests. Message text is limited to 500 characters; Redis keeps the newest 500 messages and expires a room after 30 days without a new post.
+
+Posting uses a three-second sender cooldown, account-based limits for signed-in users, and separate hashed-IP and browser limits for guests. The current sliding windows are 20 requests per minute and 300 per day. Guest IP/browser limits run before Cloudflare verification, limiting calls to the external verification service; these limits therefore apply to guest posting attempts, not only successfully published messages. Internal account or hashed guest identifiers are used only for abuse protection and moderation and are never returned to public readers. Guest posting requires `NEXT_PUBLIC_TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`. The route fails closed when account or CAPTCHA verification or Redis protection is unavailable.
+
+Community chat uses Upstash Redis as the source of truth. Configure `KV_REST_API_URL` and `KV_REST_API_TOKEN` for the server before enabling it in production.
+
+For an optional one-way Discord mirror, create a webhook in the target Discord channel and set `DISCORD_COMMUNITY_WEBHOOK_URL` in the server environment. After a message is stored in Redis, the site sends its room, username, and text to Discord. Discord mentions are disabled, and a Discord outage or timeout does not remove or reject the Redis message. Mirror delivery is best-effort, limited to a two-second request timeout, and not retried; HTTP, network, and timeout failures are logged without including the webhook URL or message text. Discord remains outbound-only: Discord messages do not read back into this site. Guest posting is protected by Turnstile; chat AI and moderation controls remain separate roadmap items.
+
 Recommended setup with Resend when you have a verified sending domain:
 
 1. Add a sending domain or subdomain you control in Resend, publish its requested DNS records, and wait until Resend marks it verified. Choose a sender address on that verified domain, such as `no-reply@mail.example.com`.
