@@ -2,17 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
   getAuthenticatedAccount,
+  consumeApiKeyManagementRateLimit,
   createSupabaseAdminClient,
   from,
   rpc,
 } = vi.hoisted(() => ({
   getAuthenticatedAccount: vi.fn(),
+  consumeApiKeyManagementRateLimit: vi.fn(),
   createSupabaseAdminClient: vi.fn(),
   from: vi.fn(),
   rpc: vi.fn(),
 }));
 
 vi.mock("@/lib/authenticated-account", () => ({ getAuthenticatedAccount }));
+vi.mock("@/lib/api-rate-limit", () => ({ consumeApiKeyManagementRateLimit }));
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient }));
 
 import { GET, POST } from "../src/app/api/v1/keys/route";
@@ -55,6 +58,12 @@ describe("API key management routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getAuthenticatedAccount.mockResolvedValue(account);
+    consumeApiKeyManagementRateLimit.mockResolvedValue({
+      allowed: true,
+      limit: 10,
+      remaining: 9,
+      retryAfterSeconds: 1,
+    });
     createSupabaseAdminClient.mockReturnValue({ from, rpc });
     rpc.mockResolvedValue({ data: [{ api_key_id: "11111111-1111-4111-8111-111111111111" }], error: null });
   });

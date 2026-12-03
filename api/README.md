@@ -48,11 +48,47 @@ The API key is accepted only in the `Authorization: Bearer` header, never in a U
 
 Responses are `private, no-store` because they are authorized by key. Do not put keys in browser code or expose them in logs. Keys can be revoked immediately using the management endpoint.
 
+## Batch Markdown downloads
+
+`POST /api/v1/files/batch` accepts 1–20 unique file requests and returns their verified Markdown content and Git blob SHAs in one JSON response. Combined file content is limited to 8 MiB; the request body is limited to 32 KiB. Each item runs through the same API-key validation, SHA verification, and rate limit as an individual file request, so a batch of 20 consumes 20 requests from the per-key allowance. If one item fails, the response reports that failure rather than returning a partial batch.
+
+```sh
+curl --request POST "$NOTEBOOKS_URL/api/v1/files/batch" \
+  --header "Authorization: Bearer $NOTEBOOKS_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{"files":[{"owner":"fsr-science","repo":"NCERT-Science","path":"Physics/Chapter 1.md"}]}'
+```
+
+Public PDFs can be downloaded from the catalog-checked media route without an API key:
+
+```sh
+curl --get "$NOTEBOOKS_URL/api/media" \
+  --data-urlencode "owner=fsr-science" \
+  --data-urlencode "repo=NCERT-Science" \
+  --data-urlencode "path=Physics/Reference.pdf" \
+  --output "Reference.pdf"
+```
+
+The `notebooks` CLI lists the public repository/file indexes and downloads Markdown with an API key; PDF retrieval uses the public media route. Run `pnpm notebooks help` in the repository. `pnpm notebooks login --url https://<your-site> --api-key-stdin` reads a key from standard input and saves it in `~/.config/notebooks-framework/config.json` with owner-only permissions; alternatively set `NOTEBOOKS_URL` and `NOTEBOOKS_API_KEY` in the shell. Use `pnpm notebooks repos`, `pnpm notebooks ls <owner/repository> [prefix]`, and `pnpm notebooks get <owner/repository> <path> [output-file]`. `pnpm notebooks logout` removes the saved credentials.
+
+Key-management requests are account-rate-limited: listing allows 60 requests per minute, while creation and revocation each allow 10 per minute. All limits fail closed if Redis protection is unavailable.
+
+## Account data export and deletion
+
+These account actions are separate from the `/api/v1` Content API and require a Supabase access token:
+
+- `GET /api/account/data` downloads a JSON export of profile and linked-provider metadata, API-key metadata, AI usage, account-session timestamps, repository assignments and sync records, reports and moderation actions, administrative audit history, and retained community messages. Exports are bounded to 50,000 database rows and 25 MiB.
+- `DELETE /api/account/data` requires a recent sign-in and the JSON body `{"confirmation":"DELETE"}`. Administrator accounts cannot be deleted. Community and moderation records are anonymized before the auth account is removed; local browser-only AI chat history is cleared by the Account settings UI, not by the API request.
+
+Export and deletion are rate-limited independently. Account deletion requires the `20261203160000_account_data_lifecycle.sql` migration, which preserves related records when an account is removed. Apply the migration before exposing deletion in production.
+
 ## Endpoints
 
 - `POST /api/v1/keys` — create a key; requires a valid Supabase access token and an existing application account.
 - `GET /api/v1/keys` — list the caller's key metadata; requires a valid Supabase access token.
 - `DELETE /api/v1/keys/{id}` — revoke one of the caller's keys; requires a valid Supabase access token.
 - `GET /api/v1/files?owner=...&repo=...&path=...` — download one catalogued Markdown file; requires a NoteBooks API key.
+- `POST /api/v1/files/batch` — download a bounded set of catalogued Markdown files; requires a NoteBooks API key.
+- `GET /api/media?owner=...&repo=...&path=...` — serve a catalogued public media file, including PDFs; this route is outside the `/api/v1` base path and does not require an API key.
 
 The OpenAPI contract is in [`openapi.yaml`](openapi.yaml).
