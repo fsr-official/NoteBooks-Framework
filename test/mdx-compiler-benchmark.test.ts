@@ -8,7 +8,38 @@ const fixturePath = resolve(
   process.cwd(),
   "../NoteBooks-Developers/research-and-development/mdx-compiler.mdx",
 );
-const source = existsSync(fixturePath) ? readFileSync(fixturePath, "utf8") : null;
+const documentationSource = existsSync(fixturePath) ? readFileSync(fixturePath, "utf8") : null;
+const source = documentationSource ?? [
+  "# MDX compiler benchmark",
+  "",
+  "A **representative note** with equations, diagrams, tables, and callouts.",
+  "",
+  '<Callout type="note" title="Benchmark fixture">',
+  "The fixture exercises the supported application component registry.",
+  "</Callout>",
+  "",
+  "<InlineMath>",
+  "x^2 + y^2",
+  "</InlineMath>",
+  "",
+  "<BlockMath>",
+  "a^2 + b^2 = c^2",
+  "</BlockMath>",
+  "",
+  "| Quantity | Value |",
+  "| --- | ---: |",
+  "| Distance | 12 |",
+  "| Time | 3 |",
+  "",
+  "<Mermaid>",
+  "flowchart TD",
+  "  Input --> Output",
+  "</Mermaid>",
+  "",
+  "<TikZ>",
+  "\\draw (0,0) -- (1,1);",
+  "</TikZ>",
+].join("\n");
 const sourceInfo = {
   owner: "notebooks",
   repository: "developers",
@@ -16,11 +47,11 @@ const sourceInfo = {
   filePath: "research-and-development/mdx-compiler.mdx",
 };
 
-async function measure(run: () => Promise<unknown>, iterations: number) {
+async function measure(run: (iteration: number) => Promise<unknown>, iterations: number) {
   const samples: number[] = [];
   for (let index = 0; index < iterations; index += 1) {
     const start = performance.now();
-    await run();
+    await run(index);
     samples.push(performance.now() - start);
   }
   samples.sort((left, right) => left - right);
@@ -32,35 +63,40 @@ async function measure(run: () => Promise<unknown>, iterations: number) {
 }
 
 describe("MDX compiler benchmark", () => {
-  if (!source) {
-    it.skip("reports compile and full React-render timings for the documentation fixture", () => {});
-  } else {
-    it("reports compile and full React-render timings for the documentation fixture", async () => {
-      const previousTrustList = process.env.TRUSTED_MDX_REPOSITORIES;
-      process.env.TRUSTED_MDX_REPOSITORIES = "notebooks/developers";
-      try {
-        for (let index = 0; index < 3; index += 1) {
-          await compileMdx(source);
-          await renderMdxNote(source, sourceInfo);
-        }
-
-        const compiled = await compileMdx(source);
-        const compiler = await measure(() => compileMdx(source), 20);
-        const fullRender = await measure(() => renderMdxNote(source, sourceInfo), 20);
-        console.info(JSON.stringify({
-          node: process.version,
-          iterations: { compiler: 20, fullRender: 20 },
-          sourceBytes: Buffer.byteLength(source),
-          sourceLines: source.split(/\r?\n/).length,
-          compiledJavascriptBytes: Buffer.byteLength(compiled),
-          compiler,
-          fullRender,
-        }));
-        expect(compiled).toContain("function _createMdxContent");
-      } finally {
-        if (previousTrustList === undefined) delete process.env.TRUSTED_MDX_REPOSITORIES;
-        else process.env.TRUSTED_MDX_REPOSITORIES = previousTrustList;
+  it("reports compile, uncached render, and cached render timings", async () => {
+    const previousTrustList = process.env.TRUSTED_MDX_REPOSITORIES;
+    process.env.TRUSTED_MDX_REPOSITORIES = "notebooks/developers";
+    try {
+      for (let index = 0; index < 3; index += 1) {
+        await compileMdx(source);
+        await renderMdxNote(source, sourceInfo);
       }
-    }, 30_000);
-  }
+
+      const compiled = await compileMdx(source);
+      const compiler = await measure(() => compileMdx(source), 20);
+      const uncachedRender = await measure(
+        (iteration) => renderMdxNote(source, {
+          ...sourceInfo,
+          filePath: `${sourceInfo.filePath}.cold-${iteration}`,
+        }),
+        20,
+      );
+      const cachedRender = await measure(() => renderMdxNote(source, sourceInfo), 20);
+      console.info(JSON.stringify({
+        node: process.version,
+        sourceOrigin: documentationSource ? "developers-rnd-fixture" : "local-synthetic-fixture",
+        iterations: { compiler: 20, uncachedRender: 20, cachedRender: 20 },
+        sourceBytes: Buffer.byteLength(source),
+        sourceLines: source.split(/\r?\n/).length,
+        compiledJavascriptBytes: Buffer.byteLength(compiled),
+        compiler,
+        uncachedRender,
+        cachedRender,
+      }));
+      expect(compiled).toContain("function _createMdxContent");
+    } finally {
+      if (previousTrustList === undefined) delete process.env.TRUSTED_MDX_REPOSITORIES;
+      else process.env.TRUSTED_MDX_REPOSITORIES = previousTrustList;
+    }
+  }, 30_000);
 });

@@ -12,6 +12,7 @@ const fixtureMarker = "C2_RUNTIME_HYDRATION_MARKER";
 type DiagramWindow = Window & {
   obsidianAttachDiagramControls?: (root?: Element) => void;
   obsidianInitTikz?: (root?: Element) => void;
+  NoteBooksMarkdownVendors?: { ensureFor: (root: Element) => Promise<void> };
 };
 
 async function installLocalFixtureRoutes(page: Page): Promise<string[]> {
@@ -60,6 +61,59 @@ async function openLocalReader(page: Page): Promise<string[]> {
   await expect(page.locator("article.next-reader-content").getByText(fixtureMarker, { exact: true })).toBeVisible();
   return unexpectedRequests;
 }
+
+test("renders a TikZ source with the local TikZJax runtime", async ({ page }) => {
+  const unexpectedRequests = await openLocalReader(page);
+  const tikzSource = String.raw`\begin{tikzpicture}
+\draw[thick] (0,0) -- (1,1);
+\end{tikzpicture}`;
+  await page.locator("article.next-reader-content .markdown-content").evaluate((article, source) => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "tikz-wrapper";
+    const loading = document.createElement("div");
+    loading.className = "tikz-loading";
+    loading.textContent = "Rendering diagram…";
+    const sourceElement = document.createElement("div");
+    sourceElement.className = "tikz-source";
+    sourceElement.hidden = true;
+    sourceElement.textContent = source;
+    wrapper.append(loading, sourceElement);
+    article.append(wrapper);
+  }, tikzSource);
+
+  await page.addScriptTag({ url: "/js/markdown-vendors.js" });
+  await page.addScriptTag({ url: "/js/obsidian-markdown-it.js" });
+  await page.evaluate(async () => {
+    const root = document.querySelector("article.next-reader-content .markdown-content");
+    const runtime = window as DiagramWindow;
+    if (!root || !runtime.NoteBooksMarkdownVendors) {
+      throw new Error("The local TikZ rendering runtime did not initialize.");
+    }
+    await runtime.NoteBooksMarkdownVendors.ensureFor(root);
+    runtime.obsidianInitTikz?.(root);
+    runtime.obsidianAttachDiagramControls?.(root);
+  });
+
+  const wrapper = page.locator("article.next-reader-content .tikz-wrapper");
+  const svg = wrapper.locator("svg:has(path)").first();
+
+  await expect(wrapper).toBeVisible();
+  await expect(svg.locator("path").first()).toBeAttached({ timeout: 45_000 });
+  await expect(wrapper.locator(".tikz-loading, .tikz-error")).toHaveCount(0);
+
+  const rendered = await svg.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return {
+      height: bounds.height,
+      pathCount: element.querySelectorAll("path").length,
+      width: bounds.width,
+    };
+  });
+  expect(rendered.width).toBeGreaterThan(0);
+  expect(rendered.height).toBeGreaterThan(0);
+  expect(rendered.pathCount).toBeGreaterThan(0);
+  expect(unexpectedRequests).toEqual([]);
+});
 
 test("keeps KaTeX radical SVGs at their inherited height in reader content", async ({ page }) => {
   await openLocalReader(page);
