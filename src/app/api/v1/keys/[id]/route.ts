@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedAccount } from "@/lib/authenticated-account";
 import { isValidApiKeyId } from "@/lib/api-key";
+import { consumeApiKeyManagementRateLimit } from "@/lib/api-rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { withApiTelemetry } from "@/lib/api-telemetry";
 
@@ -23,6 +24,30 @@ async function deleteKey(request: Request, context: RouteContext) {
     return NextResponse.json(
       { error: "A valid Supabase access token is required" },
       { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  try {
+    const result = await consumeApiKeyManagementRateLimit(account.accountId, "revoke");
+    if (!result.allowed) {
+      return NextResponse.json(
+        { error: "API key management limit exceeded" },
+        {
+          status: 429,
+          headers: {
+            "Cache-Control": "no-store",
+            "Retry-After": String(result.retryAfterSeconds),
+            "RateLimit-Limit": String(result.limit),
+            "RateLimit-Remaining": String(result.remaining),
+          },
+        },
+      );
+    }
+  } catch (error) {
+    console.error("API key management rate limiter unavailable", error);
+    return NextResponse.json(
+      { error: "API key management protection is unavailable" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 

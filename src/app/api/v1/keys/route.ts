@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedAccount } from "@/lib/authenticated-account";
 import { generateApiKey, hashApiKey } from "@/lib/api-key";
+import { consumeApiKeyManagementRateLimit } from "@/lib/api-rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { withApiTelemetry } from "@/lib/api-telemetry";
+import { readBoundedRequestBody } from "@/lib/read-bounded-request-body";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +13,23 @@ function jsonError(message: string, status: number) {
     { error: message },
     { status, headers: { "Cache-Control": "no-store" } },
   );
+}
+
+async function applyManagementRateLimit(accountId: string, operation: "list" | "create") {
+  try {
+    const result = await consumeApiKeyManagementRateLimit(accountId, operation);
+    if (!result.allowed) {
+      const response = jsonError("API key management limit exceeded", 429);
+      response.headers.set("Retry-After", String(result.retryAfterSeconds));
+      response.headers.set("RateLimit-Limit", String(result.limit));
+      response.headers.set("RateLimit-Remaining", String(result.remaining));
+      return response;
+    }
+    return null;
+  } catch (error) {
+    console.error("API key management rate limiter unavailable", error);
+    return jsonError("API key management protection is unavailable", 503);
+  }
 }
 
 async function authenticatedAccount(request: Request) {
@@ -28,6 +47,8 @@ async function getKeys(request: Request) {
   const { account, response } = await authenticatedAccount(request);
   if (response) return response;
   if (!account) return jsonError("Account authentication failed", 401);
+  const rateLimitResponse = await applyManagementRateLimit(account.accountId, "list");
+  if (rateLimitResponse) return rateLimitResponse;
 
   const supabase = createSupabaseAdminClient();
   const { data, error } = await supabase
@@ -50,9 +71,11 @@ async function postKey(request: Request) {
   const { account, response } = await authenticatedAccount(request);
   if (response) return response;
   if (!account) return jsonError("Account authentication failed", 401);
+  const rateLimitResponse = await applyManagementRateLimit(account.accountId, "create");
+  if (rateLimitResponse) return rateLimitResponse;
 
-  const body = await request.text();
-  if (body.length > 4096) return jsonError("Request body is too large", 413);
+  const body = await readBoundedRequestBody(request, 4096);
+  if (body === null) return jsonError("Request body is too large", 413);
 
   let payload: unknown;
   try {

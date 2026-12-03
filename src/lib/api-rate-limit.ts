@@ -1,5 +1,7 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
+import { Ratelimit } from "@upstash/ratelimit";
 import { getRedisClient } from "@/lib/public-index-cache";
 
 const API_KEY_BUCKET_SCRIPT = `
@@ -31,6 +33,32 @@ export interface ApiKeyRateLimitResult {
   limit: number;
   remaining: number;
   retryAfterSeconds: number;
+}
+
+const managementLimiters = new Map<string, Ratelimit>();
+
+export async function consumeApiKeyManagementRateLimit(
+  accountId: string,
+  operation: "list" | "create" | "revoke",
+) {
+  let limiter = managementLimiters.get(operation);
+  if (!limiter) {
+    limiter = new Ratelimit({
+      redis: getRedisClient(),
+      limiter: Ratelimit.slidingWindow(operation === "list" ? 60 : 10, "1 m"),
+      prefix: `notebooks:api-key-management:v1:${operation}`,
+    });
+    managementLimiters.set(operation, limiter);
+  }
+  const identifier = createHash("sha256").update(accountId).digest("hex");
+  const result = await limiter.limit(identifier);
+  const limit = operation === "list" ? 60 : 10;
+  return {
+    allowed: result.success,
+    limit,
+    remaining: result.remaining,
+    retryAfterSeconds: Math.max(1, Math.ceil((result.reset - Date.now()) / 1000)),
+  };
 }
 
 export async function consumeApiKeyRateLimit(

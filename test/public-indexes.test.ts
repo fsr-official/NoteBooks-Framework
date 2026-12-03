@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   buildRepositoryIndex,
   buildSectionIndex,
+  createPublicIndexDatabase,
   rebuildPublicIndexes,
   getPublicIndexName,
   publicIndexCacheKey,
   type PublicFileRecord,
   type PublicRepositoryRecord,
 } from "../src/lib/public-indexes";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { encodePublicIndexValue } from "../src/lib/upstash-public-index-store";
 
 const repository: PublicRepositoryRecord = {
@@ -178,6 +180,35 @@ describe("public indexes", () => {
     expect(repositoryQueries).toEqual([undefined]);
     expect(fileQueries).toEqual([["repo-id"]]);
     expect(writes).toHaveLength(12);
+  });
+
+  it("orders catalog file pages by path and repository ID for deterministic pagination", async () => {
+    const ordering: string[] = [];
+    const builder = {
+      select() {
+        return this;
+      },
+      eq() {
+        return this;
+      },
+      in() {
+        return this;
+      },
+      order(column: string) {
+        ordering.push(column);
+        return this;
+      },
+      async range() {
+        return { data: [], error: null };
+      },
+    };
+    const supabase = {
+      from: () => builder,
+    } as unknown as SupabaseClient;
+
+    await createPublicIndexDatabase(supabase).listFiles(["repo-a", "repo-b"]);
+
+    expect(ordering).toEqual(["file_path", "repo_id"]);
   });
 
   it("encodes generated documents as JSON strings for Upstash auto-deserialization", () => {

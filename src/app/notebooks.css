@@ -293,6 +293,26 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .account-connected-logins { margin-top: 23px; }
 .account-connected-logins h2 { margin: 0 0 9px; font: 650 14px var(--font-manrope), sans-serif; }
 .account-connected-logins .auth-provider-status { margin-top: 8px; }
+.account-data-description,
+.account-danger-zone > p { color: var(--muted); font-size: 11px; line-height: 1.55; }
+.account-api-key-form,
+.account-delete-form { display: grid; gap: 10px; margin-top: 12px; }
+.account-api-key-form label,
+.account-delete-form label { display: grid; gap: 6px; color: var(--muted); font-size: 11px; }
+.account-api-key-form input,
+.account-delete-form input { width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--soft); font: inherit; }
+.account-api-key-list { display: grid; gap: 8px; margin: 13px 0; padding: 0; list-style: none; }
+.account-api-key-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--soft); }
+.account-api-key-list li > span { min-width: 0; display: grid; gap: 4px; }
+.account-api-key-list strong { overflow-wrap: anywhere; font-size: 12px; }
+.account-api-key-list small { color: var(--muted); font-size: 10px; }
+.account-api-key-secret { display: grid; gap: 6px; padding: 10px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 7px; overflow-wrap: anywhere; }
+.account-api-key-secret code { color: var(--text); font-size: 11px; }
+.account-danger-zone { margin-top: 25px; padding: 14px; border: 1px solid color-mix(in srgb, #f07972 50%, var(--border)); border-radius: 9px; background: color-mix(in srgb, #f07972 5%, var(--soft)); }
+.account-danger-zone h2 { margin: 0 0 8px; font: 650 14px var(--font-manrope), sans-serif; }
+.account-delete-form { padding-top: 12px; border-top: 1px solid var(--border); }
+.account-delete-button { min-height: 35px; padding: 0 12px; border: 1px solid #d45e58; border-radius: 6px; color: #fff; background: #a8312c; font: inherit; cursor: pointer; }
+.account-delete-button:disabled { opacity: .6; cursor: wait; }
 .auth-provider-status > span:nth-child(2) { min-width: 0; display: grid; gap: 4px; }
 .auth-provider-status strong { font-size: 12px; }
 .auth-provider-status small { color: var(--muted); font-size: 11px; }

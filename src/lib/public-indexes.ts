@@ -322,6 +322,7 @@ async function loadFiles(
         .eq("record_type", "file")
         .in("repo_id", ids)
         .order("file_path")
+        .order("repo_id")
         .range(pageStart, pageEnd),
       parseFile,
     );

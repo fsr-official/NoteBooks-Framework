@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: NoteBooks Content API
-  version: 1.0.0
+  version: 1.1.0
   description: Account API-key management and rate-limited Markdown file downloads.
 servers:
   - url: https://{host}/api/v1
@@ -31,6 +31,14 @@ paths:
                       $ref: "#/components/schemas/ApiKeyMetadata"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "429":
+          description: Account key-list limit exceeded (60 requests per minute).
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+        "503":
+          description: Account or database service unavailable.
     post:
       operationId: createApiKey
       summary: Create an API key for an existing account
@@ -76,6 +84,12 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           description: Account already has five active keys.
+        "429":
+          description: Account key-creation limit exceeded (10 requests per minute).
+          headers:
+            Retry-After:
+              schema:
+                type: integer
         "503":
           description: Account or database service unavailable.
   /keys/{id}:
@@ -98,6 +112,85 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           description: Active key was not found for this account.
+        "429":
+          description: Account key-revocation limit exceeded (10 requests per minute).
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+        "503":
+          description: Account, database, or rate-limit service unavailable.
+  /files/batch:
+    post:
+      operationId: downloadMarkdownFiles
+      summary: Download a bounded batch of Markdown files
+      description: Each item is authorized and rate-limited as an individual file download. Maximum 20 unique files and 8 MiB of combined content.
+      security:
+        - apiKeyBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [owner, repo, path]
+                    properties:
+                      owner:
+                        type: string
+                      repo:
+                        type: string
+                      path:
+                        type: string
+      responses:
+        "200":
+          description: File contents and verified Git blob SHAs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files, totalBytes]
+                properties:
+                  totalBytes:
+                    type: integer
+                    maximum: 8388608
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [owner, repo, path, sha, content]
+                      properties:
+                        owner:
+                          type: string
+                        repo:
+                          type: string
+                        path:
+                          type: string
+                        sha:
+                          type: string
+                        content:
+                          type: string
+        "400":
+          description: Invalid, duplicate, or empty file request.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          description: Request or combined response exceeds its size limit.
+        "429":
+          description: Per-file API-key rate limit exceeded.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+        "503":
+          description: Account key validation, Redis, Supabase, or GitHub unavailable.
   /files:
     get:
       operationId: downloadMarkdownFile

@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const {
   acquireChatCooldown,
   consumeChatRateLimit,
+  getActiveChatSanction,
   getAuthenticatedAccount,
+  listChatModerationUpdates,
   listChatMessages,
   mirrorChatMessageToDiscord,
   postChatMessage,
@@ -12,7 +14,9 @@ const {
 } = vi.hoisted(() => ({
   acquireChatCooldown: vi.fn(),
   consumeChatRateLimit: vi.fn(),
+  getActiveChatSanction: vi.fn(),
   getAuthenticatedAccount: vi.fn(),
+  listChatModerationUpdates: vi.fn(),
   listChatMessages: vi.fn(),
   mirrorChatMessageToDiscord: vi.fn(),
   postChatMessage: vi.fn(),
@@ -22,7 +26,13 @@ const {
 
 vi.mock("../src/lib/authenticated-account", () => ({ getAuthenticatedAccount }));
 vi.mock("../src/lib/chat/rate-limit", () => ({ consumeChatRateLimit }));
-vi.mock("../src/lib/chat/store", () => ({ acquireChatCooldown, listChatMessages, postChatMessage }));
+vi.mock("../src/lib/chat/moderation", () => ({ getActiveChatSanction }));
+vi.mock("../src/lib/chat/store", () => ({
+  acquireChatCooldown,
+  listChatModerationUpdates,
+  listChatMessages,
+  postChatMessage,
+}));
 vi.mock("../src/lib/chat/discord", () => ({ mirrorChatMessageToDiscord }));
 vi.mock("../src/lib/api-telemetry", () => ({
   withApiTelemetry: (_route: string, _method: string, handler: (...args: never[]) => Promise<Response>) => handler,
@@ -74,6 +84,8 @@ beforeEach(() => {
   getAuthenticatedAccount.mockImplementation(async (request: Request) =>
     request.headers.has("authorization") ? account : null);
   acquireChatCooldown.mockResolvedValue({ allowed: true });
+  getActiveChatSanction.mockResolvedValue(null);
+  listChatModerationUpdates.mockResolvedValue({ cursor: 0, messages: [] });
   mirrorChatMessageToDiscord.mockResolvedValue({ mirrored: false, reason: "not_configured" });
   consumeChatRateLimit.mockResolvedValue({ allowed: true });
   verifyTurnstileToken.mockResolvedValue({ success: true, action: "chat-send", hostname: "notes.example" });
@@ -94,6 +106,19 @@ describe("GET /api/chat/[room]/messages", () => {
     ]);
     expect(JSON.stringify(body)).not.toContain("secret-account-id");
     expect(listChatMessages).toHaveBeenCalledWith("global", 0);
+  });
+
+  it("includes cursor-based redaction updates for already-rendered messages", async () => {
+    listChatModerationUpdates.mockResolvedValueOnce({
+      cursor: 1,
+      messages: [{ ...stored(1), text: "Message removed by a moderator.", moderated: true }],
+    });
+    const response = await get("?after=2&moderationAfter=0");
+    const body = await response.json();
+    expect(body.moderationCursor).toBe(1);
+    expect(body.moderationUpdates).toEqual([
+      { seq: 1, userName: "Ann", text: "Message removed by a moderator.", createdAt: 1001, moderated: true },
+    ]);
   });
 
   it("works without any sign-in and defaults to the latest page", async () => {
@@ -277,6 +302,20 @@ describe("POST /api/chat/[room]/messages", () => {
     expect(response.headers.get("retry-after")).toBe("2");
     expect(postChatMessage).not.toHaveBeenCalled();
     expect(consumeChatRateLimit).not.toHaveBeenCalled();
+  });
+
+  it("blocks active chat sanctions before consuming the send cooldown", async () => {
+    getActiveChatSanction.mockResolvedValueOnce("ban");
+    const response = await post({ text: "hi" });
+    expect(response.status).toBe(403);
+    expect(acquireChatCooldown).not.toHaveBeenCalled();
+    expect(postChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the moderation status cannot be checked", async () => {
+    getActiveChatSanction.mockRejectedValueOnce(new Error("database down"));
+    expect((await post({ text: "hi" })).status).toBe(503);
+    expect(postChatMessage).not.toHaveBeenCalled();
   });
 
   it("enforces the burst/daily rate limit with Retry-After", async () => {

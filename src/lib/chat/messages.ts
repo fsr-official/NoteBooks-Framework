@@ -23,6 +23,8 @@ export interface ChatMessage {
   accountId: string;
   userName: string;
   text: string;
+  /** True when a moderator has replaced the original body with a removal notice. */
+  moderated?: boolean;
   /** Unix epoch milliseconds. */
   createdAt: number;
 }
@@ -33,6 +35,7 @@ export interface PublicChatMessage {
   userName: string;
   text: string;
   createdAt: number;
+  moderated?: boolean;
 }
 
 export function isChatRoom(value: unknown): value is ChatRoom {
@@ -45,6 +48,7 @@ export function toPublicMessage(message: ChatMessage): PublicChatMessage {
     userName: message.userName,
     text: message.text,
     createdAt: message.createdAt,
+    ...(message.moderated ? { moderated: true } : {}),
   };
 }
 
@@ -108,6 +112,7 @@ export function readStoredMessage(value: unknown): ChatMessage | null {
       || typeof m.accountId !== "string"
       || typeof m.userName !== "string"
       || typeof m.text !== "string"
+      || (m.moderated !== undefined && typeof m.moderated !== "boolean")
       || typeof m.createdAt !== "number" || !Number.isFinite(m.createdAt)) return null;
   return {
     seq: m.seq,
@@ -115,6 +120,7 @@ export function readStoredMessage(value: unknown): ChatMessage | null {
     accountId: m.accountId,
     userName: m.userName,
     text: m.text,
+    ...(m.moderated === true ? { moderated: true } : {}),
     createdAt: m.createdAt,
   };
 }
@@ -130,7 +136,14 @@ export function readPublicMessages(value: unknown): PublicChatMessage[] {
         && typeof m.userName === "string"
         && typeof m.text === "string"
         && typeof m.createdAt === "number" && Number.isFinite(m.createdAt)) {
-      messages.push({ seq: m.seq, userName: m.userName, text: m.text, createdAt: m.createdAt });
+      if (m.moderated !== undefined && typeof m.moderated !== "boolean") continue;
+      messages.push({
+        seq: m.seq,
+        userName: m.userName,
+        text: m.text,
+        createdAt: m.createdAt,
+        ...(m.moderated === true ? { moderated: true } : {}),
+      });
     }
   }
   return messages;
