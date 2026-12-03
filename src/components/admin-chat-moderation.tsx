@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { fetchJsonWithTimeout } from "@/lib/fetch-json-with-timeout";
 import { withTimeout } from "@/lib/with-timeout";
 
 interface ChatReport {
@@ -68,10 +69,9 @@ export function AdminChatModeration() {
   const [notice, setNotice] = useState("");
 
   const request = useCallback(async (path: string, token: string, options: RequestInit = {}) => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    try {
-      const response = await fetch(path, {
+    const { response, payload: body } = await fetchJsonWithTimeout<ModerationApiResponse>(
+      path,
+      {
         ...options,
         headers: {
           authorization: `Bearer ${token}`,
@@ -79,27 +79,14 @@ export function AdminChatModeration() {
           ...options.headers,
         },
         cache: "no-store",
-        signal: controller.signal,
-      });
-      let body: ModerationApiResponse | null;
-      try {
-        body = await response.json() as ModerationApiResponse;
-      } catch (error) {
-        if (controller.signal.aborted) throw error;
-        body = null;
-      }
-      if (!response.ok) {
-        throw new Error(typeof body?.error === "string" ? body.error : `Request failed (${response.status}).`);
-      }
-      return body;
-    } catch (error) {
-      if (controller.signal.aborted) {
-        throw new Error("The moderation request timed out. Check your connection and try again.");
-      }
-      throw error;
-    } finally {
-      clearTimeout(timeout);
+      },
+      REQUEST_TIMEOUT_MS,
+      "The moderation request timed out. Check your connection and try again.",
+    );
+    if (!response.ok) {
+      throw new Error(typeof body?.error === "string" ? body.error : `Request failed (${response.status}).`);
     }
+    return body;
   }, []);
 
   const refresh = useCallback(async () => {

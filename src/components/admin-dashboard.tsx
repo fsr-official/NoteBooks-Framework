@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { fetchJsonWithTimeout } from "@/lib/fetch-json-with-timeout";
+import { withTimeout } from "@/lib/with-timeout";
 
 type TreeGroup = "lowersecondary" | "science" | "commerce" | "humanities" | "developer";
 
@@ -131,6 +133,9 @@ interface ApiError extends Error {
   status?: number;
 }
 
+const SESSION_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 20_000;
+
 const GROUPS: Array<{ value: TreeGroup; label: string }> = [
   { value: "lowersecondary", label: "Lower Secondary" },
   { value: "science", label: "Science" },
@@ -195,6 +200,7 @@ function formatCount(value: number): string {
 
 export function AdminDashboard() {
   const [session, setSession] = useState<Session | null>(null);
+  const sessionRef = useRef<Session | null>(null);
   const [adminStatus, setAdminStatus] = useState<AdminStatus | null>(null);
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [repositories, setRepositories] = useState<Repository[]>([]);
@@ -207,36 +213,52 @@ export function AdminDashboard() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  const updateSession = useCallback((nextSession: Session | null) => {
+    sessionRef.current = nextSession;
+    setSession(nextSession);
+  }, []);
+
   const apiRequest = useCallback(async <T,>(
     path: string,
     options: RequestInit = {},
   ): Promise<T> => {
-    const activeSession = session ?? (await getSupabaseBrowserClient().auth.getSession()).data.session;
+    const activeSession = sessionRef.current ?? (await withTimeout(
+      getSupabaseBrowserClient().auth.getSession(),
+      SESSION_TIMEOUT_MS,
+      "Checking your sign-in timed out. Check your connection and try again.",
+    )).data.session;
     const token = sessionToken(activeSession);
-    const response = await fetch(path, {
-      ...options,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
-        ...options.headers,
+    const { response, payload } = await fetchJsonWithTimeout<{ error?: string }>(
+      path,
+      {
+        ...options,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(options.body ? { "Content-Type": "application/json" } : {}),
+          ...options.headers,
+        },
+        cache: "no-store",
       },
-    });
-    const payload = await response.json().catch(() => null) as { error?: string } | null;
+      REQUEST_TIMEOUT_MS,
+      "The admin request timed out. Check your connection and try again.",
+    );
     if (!response.ok) {
       const requestError: ApiError = new Error(payload?.error || `Request failed (${response.status})`);
       requestError.status = response.status;
       throw requestError;
     }
     return payload as T;
-  }, [session]);
+  }, []);
 
   const loadAdminData = useCallback(async (activeSession: Session) => {
     const token = sessionToken(activeSession);
-    const statusResponse = await fetch("/api/admin/status", {
+    const { response: statusResponse, payload: statusPayload } = await fetchJsonWithTimeout<
+      AdminStatus & { error?: string }
+    >("/api/admin/status", {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
-    });
-    const statusPayload = await statusResponse.json() as AdminStatus & { error?: string };
+    }, REQUEST_TIMEOUT_MS, "Admin access check timed out. Check your connection and try again.");
+    if (!statusPayload) throw new Error("The admin status response was invalid.");
     if (!statusResponse.ok) throw new Error(statusPayload.error || "Unable to check administrator access.");
     setAdminStatus(statusPayload);
     if (!statusPayload.isAdmin) return;
@@ -252,19 +274,28 @@ export function AdminDashboard() {
   }, [apiRequest]);
 
   const refresh = useCallback(async () => {
-    const activeSession = (await getSupabaseBrowserClient().auth.getSession()).data.session;
+    const activeSession = (await withTimeout(
+      getSupabaseBrowserClient().auth.getSession(),
+      SESSION_TIMEOUT_MS,
+      "Checking your sign-in timed out. Check your connection and try again.",
+    )).data.session;
     if (!activeSession) throw new Error("Sign in to continue.");
-    setSession(activeSession);
+    updateSession(activeSession);
     await loadAdminData(activeSession);
-  }, [loadAdminData]);
+  }, [loadAdminData, updateSession]);
 
   useEffect(() => {
     let active = true;
-    void getSupabaseBrowserClient().auth.getSession()
+    void Promise.resolve()
+      .then(() => withTimeout(
+        getSupabaseBrowserClient().auth.getSession(),
+        SESSION_TIMEOUT_MS,
+        "Checking your sign-in timed out. Check your connection and try again.",
+      ))
       .then(async ({ data, error: sessionError }) => {
         if (sessionError) throw sessionError;
         if (!active) return;
-        setSession(data.session);
+        updateSession(data.session);
         if (data.session) await loadAdminData(data.session);
       })
       .catch((loadError: unknown) => {
@@ -274,7 +305,20 @@ export function AdminDashboard() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [loadAdminData]);
+  }, [loadAdminData, updateSession]);
+
+  async function refreshDashboard() {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await refresh();
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : "Unable to refresh admin data.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submitBootstrap(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -415,7 +459,7 @@ export function AdminDashboard() {
     const { error: signOutError } = await getSupabaseBrowserClient().auth.signOut();
     if (signOutError) setError(signOutError.message);
     else {
-      setSession(null);
+      updateSession(null);
       setAdminStatus(null);
       setSnapshot(null);
       setRepositories([]);
@@ -441,6 +485,22 @@ export function AdminDashboard() {
           <Link className="admin-primary-button" href="/login?next=%2Fadmin">Sign in</Link>
           <Link className="admin-register-link" href="/register?next=%2Fadmin">Need an account? Register</Link>
           {error && <p className="admin-error" role="alert">{error}</p>}
+          {error && <button className="admin-secondary-button" disabled={busy} onClick={() => void refreshDashboard()} type="button">Retry</button>}
+        </section>
+      </main>
+    );
+  }
+
+  if (!adminStatus && error) {
+    return (
+      <main className="admin-page">
+        <section className="admin-gate">
+          <span className="admin-eyebrow">NOTEBOOKS OPERATIONS</span>
+          <h1>Unable to check administrator access.</h1>
+          <p className="admin-error" role="alert">{error}</p>
+          <button className="admin-primary-button" disabled={busy} onClick={() => void refreshDashboard()} type="button">
+            {busy ? "Retrying…" : "Retry"}
+          </button>
         </section>
       </main>
     );
@@ -498,7 +558,7 @@ export function AdminDashboard() {
           <p>Repository catalog, service health, and recent application activity.</p>
         </div>
         <div className="admin-header-actions">
-          <button className="admin-secondary-button" disabled={busy} onClick={() => void refresh()} type="button">Refresh data</button>
+          <button className="admin-secondary-button" disabled={busy} onClick={() => void refreshDashboard()} type="button">Refresh data</button>
           <Link className="admin-secondary-button" href="/admin/chat">Chat moderation</Link>
           <Link className="admin-secondary-button" href="/">View library</Link>
           <button className="admin-secondary-button" onClick={() => void signOut()} type="button">Sign out</button>
