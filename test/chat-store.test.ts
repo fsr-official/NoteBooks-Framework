@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { redis } = vi.hoisted(() => ({
   redis: {
     eval: vi.fn(),
+    get: vi.fn(),
     zrange: vi.fn(),
     set: vi.fn(),
     pttl: vi.fn(),
@@ -14,9 +15,12 @@ vi.mock("../src/lib/public-index-cache", () => ({ getRedisClient: () => redis })
 import { CHAT_COOLDOWN_MS, CHAT_MAX_STORED, CHAT_TTL_SECONDS } from "../src/lib/chat/messages";
 import {
   CHAT_POST_MESSAGE_SCRIPT,
+  CHAT_REDACT_MESSAGE_SCRIPT,
   acquireChatCooldown,
   listChatMessages,
+  listChatModerationUpdates,
   postChatMessage,
+  redactChatMessage,
 } from "../src/lib/chat/store";
 
 const stored = (seq: number, text = `m${seq}`) => JSON.stringify({
@@ -37,7 +41,12 @@ describe("postChatMessage", () => {
     });
     const [script, keys, args] = redis.eval.mock.calls[0];
     expect(script).toBe(CHAT_POST_MESSAGE_SCRIPT);
-    expect(keys).toEqual(["notebooks:chat:v1:global:seq", "notebooks:chat:v1:global:messages"]);
+    expect(keys).toEqual([
+      "notebooks:chat:v1:global:seq",
+      "notebooks:chat:v1:global:messages",
+      "notebooks:chat:v1:global:moderation-updates",
+      "notebooks:chat:v1:global:moderation-seq",
+    ]);
     expect(args.slice(1)).toEqual([String(CHAT_MAX_STORED), String(CHAT_TTL_SECONDS)]);
 
     // Re-assembling exactly what the Lua script does must give valid JSON that matches the message.
@@ -96,6 +105,53 @@ describe("acquireChatCooldown", () => {
     expect(key).not.toContain("user-aaaaaaaaaaaa");
     expect(value).toBe("1");
     expect(options).toEqual({ nx: true, px: CHAT_COOLDOWN_MS });
+  });
+
+  describe("listChatModerationUpdates", () => {
+    it("returns updates after the supplied cursor and the high-water cursor", async () => {
+      redis.get.mockResolvedValue("3");
+      redis.zrange.mockResolvedValue([{ ...JSON.parse(stored(4)), moderated: true }]);
+      const result = await listChatModerationUpdates("global", 2);
+      expect(redis.zrange).toHaveBeenCalledWith(
+        "notebooks:chat:v1:global:moderation-updates",
+        3,
+        3,
+        { byScore: true },
+      );
+      expect(result).toEqual({
+        cursor: 3,
+        messages: [{ ...JSON.parse(stored(4)), moderated: true }],
+      });
+    });
+
+    it("rejects an invalid Redis moderation cursor", async () => {
+      redis.get.mockResolvedValue("not-a-number");
+      await expect(listChatModerationUpdates("global", 0)).rejects.toThrow("invalid chat moderation cursor");
+    });
+  });
+
+  describe("redactChatMessage", () => {
+    it("runs the atomic redaction script for a room message sequence", async () => {
+      redis.eval.mockResolvedValue(1);
+      expect(await redactChatMessage("global", 42)).toBe(true);
+      expect(redis.eval).toHaveBeenCalledWith(
+        CHAT_REDACT_MESSAGE_SCRIPT,
+        [
+          "notebooks:chat:v1:global:messages",
+          "notebooks:chat:v1:global:moderation-updates",
+          "notebooks:chat:v1:global:moderation-seq",
+        ],
+        ["42", String(CHAT_TTL_SECONDS)],
+      );
+      expect(CHAT_REDACT_MESSAGE_SCRIPT).toContain('message.moderated = true');
+    });
+
+    it("returns false when the message has expired from Redis and rejects invalid results", async () => {
+      redis.eval.mockResolvedValueOnce(0);
+      expect(await redactChatMessage("global", 42)).toBe(false);
+      redis.eval.mockResolvedValueOnce(2);
+      await expect(redactChatMessage("global", 42)).rejects.toThrow("invalid chat moderation result");
+    });
   });
 
   it("reports the remaining wait (rounded up) when still cooling down", async () => {

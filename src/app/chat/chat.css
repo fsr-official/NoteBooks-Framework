@@ -10,6 +10,14 @@
 .chat-author { color: var(--accent); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 /* Messages are user text: always rendered as plain text, wrapped, never as markup. */
 .chat-text { margin: 2px 0 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-text.is-moderated { color: var(--muted); font-style: italic; }
+.chat-report { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.chat-report > button, .chat-report form button { padding: 5px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.chat-report form { display: grid; gap: 8px; max-width: 440px; margin-top: 8px; }
+.chat-report label { display: grid; gap: 4px; }
+.chat-report select, .chat-report textarea { box-sizing: border-box; width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.chat-report textarea { min-height: 64px; resize: vertical; }
+.chat-report form > div { display: flex; gap: 8px; }
 .chat-empty { margin: 0; color: var(--muted); font-size: 14px; text-align: center; padding: 28px 0; }
 
 .chat-unread { position: absolute; right: 16px; bottom: 150px; padding: 7px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--accent); color: #0b1513; font: 600 12px var(--font-dm-sans), sans-serif; cursor: pointer; box-shadow: var(--shadow); }

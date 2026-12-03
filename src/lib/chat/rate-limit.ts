@@ -11,18 +11,19 @@ const POLICIES = [
 
 const limiters = new Map<string, Ratelimit>();
 
-export async function consumeChatRateLimit(accountHash: string) {
+export async function consumeChatRateLimit(identifierHash: string, scope: "account" | "anonymous-ip" | "anonymous-browser" = "account") {
   const results = await Promise.all(POLICIES.map(async (policy) => {
-    let limiter = limiters.get(policy.window);
+    const limiterKey = `${scope}:${policy.window}`;
+    let limiter = limiters.get(limiterKey);
     if (!limiter) {
       limiter = new Ratelimit({
         redis: getRedisClient(),
         limiter: Ratelimit.slidingWindow(policy.limit, policy.window),
-        prefix: `notebooks:chat-rate-limit:v1:${policy.window.replaceAll(" ", "-")}`,
+        prefix: `notebooks:chat-rate-limit:v1:${scope}:${policy.window.replaceAll(" ", "-")}`,
       });
-      limiters.set(policy.window, limiter);
+      limiters.set(limiterKey, limiter);
     }
-    return limiter.limit(accountHash);
+    return limiter.limit(identifierHash);
   }));
   const rejected = results.find((result) => !result.success);
   if (!rejected) return { allowed: true as const };

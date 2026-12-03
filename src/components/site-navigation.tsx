@@ -6,7 +6,7 @@ import { STREAMS, type LibraryId } from "@/lib/library-streams";
 import { LandingThemePicker } from "@/components/landing-theme-picker";
 import { StreamIconGlyph } from "@/components/stream-icon-glyph";
 
-type ActivePage = LibraryId | "home" | "account";
+type ActivePage = LibraryId | "home" | "account" | "chat";
 
 export function SiteNavigation({
   activePage,
@@ -54,6 +54,14 @@ export function SiteNavigation({
           );
         })}
         {isHome && <LandingThemePicker />}
+        <Link
+          aria-current={activePage === "chat" ? "page" : undefined}
+          className={`nav-link ${activePage === "chat" ? "active" : ""}`}
+          href="/chat"
+          onClick={onNavigate}
+        >
+          Chat
+        </Link>
         <Link
           aria-current={activePage === "account" ? "page" : undefined}
           className={`nav-link auth-nav-link ${activePage === "account" ? "active" : ""}`}
