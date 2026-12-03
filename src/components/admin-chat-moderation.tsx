@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { withTimeout } from "@/lib/with-timeout";
 
 interface ChatReport {
   id: string;
@@ -36,6 +37,9 @@ interface ModerationApiResponse {
   sanctions?: unknown;
 }
 
+const SESSION_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 20_000;
+
 function accessToken(session: Session | null) {
   if (!session?.access_token) throw new Error("Sign in with the administrator account to continue.");
   return session.access_token;
@@ -64,24 +68,46 @@ export function AdminChatModeration() {
   const [notice, setNotice] = useState("");
 
   const request = useCallback(async (path: string, token: string, options: RequestInit = {}) => {
-    const response = await fetch(path, {
-      ...options,
-      headers: {
-        authorization: `Bearer ${token}`,
-        ...(options.body ? { "content-type": "application/json" } : {}),
-        ...options.headers,
-      },
-      cache: "no-store",
-    });
-    const body = await response.json().catch(() => null) as ModerationApiResponse | null;
-    if (!response.ok) {
-      throw new Error(typeof body?.error === "string" ? body.error : `Request failed (${response.status}).`);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(path, {
+        ...options,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(options.body ? { "content-type": "application/json" } : {}),
+          ...options.headers,
+        },
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      let body: ModerationApiResponse | null;
+      try {
+        body = await response.json() as ModerationApiResponse;
+      } catch (error) {
+        if (controller.signal.aborted) throw error;
+        body = null;
+      }
+      if (!response.ok) {
+        throw new Error(typeof body?.error === "string" ? body.error : `Request failed (${response.status}).`);
+      }
+      return body;
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new Error("The moderation request timed out. Check your connection and try again.");
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
     }
-    return body;
   }, []);
 
   const refresh = useCallback(async () => {
-    const { data, error: sessionError } = await getSupabaseBrowserClient().auth.getSession();
+    const { data, error: sessionError } = await withTimeout(
+      getSupabaseBrowserClient().auth.getSession(),
+      SESSION_TIMEOUT_MS,
+      "Checking your sign-in timed out. Check your connection and try again.",
+    );
     if (sessionError) throw sessionError;
     setSession(data.session);
     if (!data.session) return;
@@ -91,6 +117,31 @@ export function AdminChatModeration() {
     }
     setQueue(dataResponse as ModerationQueue);
   }, [request]);
+
+  async function retryLoading() {
+    setLoading(true);
+    setError("");
+    try {
+      await refresh();
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Unable to load moderation data.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function refreshQueue() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await refresh();
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Unable to load moderation data.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -140,6 +191,8 @@ export function AdminChatModeration() {
           <span className="admin-eyebrow">CHAT MODERATION</span>
           <h1>Administrator sign-in required.</h1>
           <p>Sign in with the designated NoteBooks administrator account to review reports.</p>
+          {error && <p className="admin-error admin-notice" role="alert">{error}</p>}
+          {error && <button className="admin-secondary-button" onClick={() => void retryLoading()} type="button">Retry</button>}
           <Link className="admin-primary-button" href="/login?next=%2Fadmin%2Fchat">Sign in</Link>
           <Link className="admin-register-link" href="/admin">← Admin console</Link>
         </section>
@@ -156,7 +209,7 @@ export function AdminChatModeration() {
           <p>Review community reports, remove messages, and manage chat restrictions.</p>
         </div>
         <div className="admin-header-actions">
-          <button className="admin-secondary-button" disabled={busy} onClick={() => void refresh()} type="button">Refresh</button>
+          <button className="admin-secondary-button" disabled={busy} onClick={() => void refreshQueue()} type="button">Refresh</button>
           <Link className="admin-secondary-button" href="/admin">Admin console</Link>
           <button className="admin-secondary-button" onClick={() => void signOut()} type="button">Sign out</button>
         </div>
