@@ -7,6 +7,7 @@ import type { User, UserIdentity } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { clearReaderChatHistory } from "@/lib/reader-chat-storage";
 import { AuthCaptcha } from "@/components/auth-captcha";
+import { AccountDataControls } from "@/components/account-data-controls";
 import { getAuthCaptchaToken } from "@/lib/auth-captcha";
 import {
   bindAuthenticatedClientSession,
@@ -596,6 +597,7 @@ function AuthContent({ mode }: AccountAuthProps) {
               : <button className="auth-link-button" type="button" disabled={busy} onClick={() => void signInWithProvider("discord", true)}>Link Discord</button>}
           </div>
         </section>
+        <AccountDataControls />
         <AuthFeedback message={message || queryMessage} error={error || queryError} />
         <button className="auth-secondary auth-signout" type="button" disabled={busy} onClick={() => void signOut()}>Sign out</button>
       </AuthShell>

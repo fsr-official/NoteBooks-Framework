@@ -59,6 +59,25 @@ redis.call("EXPIRE", KEYS[3], tonumber(ARGV[2]))
 return 1
 `;
 
+const ANONYMIZE_ACCOUNT_MESSAGES_SCRIPT = `
+local changed = 0
+for _, key in ipairs(KEYS) do
+  local members = redis.call("ZRANGE", key, 0, -1)
+  for _, member in ipairs(members) do
+    local message = cjson.decode(member)
+    if message.accountId == ARGV[1] then
+      message.accountId = "deleted"
+      message.userName = "Deleted user"
+      local score = redis.call("ZSCORE", key, member)
+      redis.call("ZREM", key, member)
+      redis.call("ZADD", key, score, cjson.encode(message))
+      changed = changed + 1
+    end
+  end
+end
+return changed
+`;
+
 export const CHAT_POST_MESSAGE_SCRIPT = POST_MESSAGE_SCRIPT;
 export const CHAT_REDACT_MESSAGE_SCRIPT = REDACT_MESSAGE_SCRIPT;
 
@@ -151,6 +170,18 @@ export async function redactChatMessage(room: ChatRoom, seq: number): Promise<bo
     throw new Error("Redis returned an invalid chat moderation result");
   }
   return result === 1;
+}
+
+export async function anonymizeChatMessagesForAccount(accountId: string): Promise<number> {
+  const result = await getRedisClient().eval(
+    ANONYMIZE_ACCOUNT_MESSAGES_SCRIPT,
+    [messagesKey("global"), moderationUpdatesKey("global")],
+    [accountId],
+  );
+  if (typeof result !== "number" || !Number.isSafeInteger(result) || result < 0) {
+    throw new Error("Redis returned an invalid account anonymization result");
+  }
+  return result;
 }
 
 export type ChatCooldownResult =

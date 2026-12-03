@@ -17,6 +17,7 @@
     "mdx:bench": "vitest run test/mdx-compiler-benchmark.test.ts --reporter=verbose --silent=false",
     "indexes:rebuild": "tsx scripts/rebuild-public-indexes.ts",
     "redis:verify": "tsx redis/verify-public-indexes.ts",
+    "notebooks": "tsx scripts/notebooks-cli.ts",
     "repos:sync": "tsx scripts/import-repositories.ts",
     "repos:sync:apply": "tsx scripts/import-repositories.ts --apply"
   },
